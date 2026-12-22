@@ -23,7 +23,7 @@ export interface LlmClient {
 /** DI token (an interface can't be one). */
 export const LLM_CLIENT = Symbol('LLM_CLIENT');
 
-/** Provider said "slow down" (HTTP 429 / quota). */
+/** The provider said "slow down" (HTTP 429 / quota). */
 export class LlmRateLimitedError extends Error {
   constructor(message = 'LLM rate limited') {
     super(message);

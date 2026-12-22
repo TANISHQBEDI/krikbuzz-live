@@ -1,8 +1,8 @@
 import { Global, Logger, Module } from '@nestjs/common';
 import { AppConfig } from '../../config/app-config.js';
 import { FakeLlmClient } from './fake.client.js';
-import { GroqLlmClient } from './groq.client.js';
 import { LLM_CLIENT } from './llm-client.js';
+import { OpenAiCompatibleLlmClient } from './openai-compatible.client.js';
 
 /** Picks the LLM implementation from config: the Strategy is chosen once, at wiring time. */
 @Global()
@@ -12,7 +12,13 @@ import { LLM_CLIENT } from './llm-client.js';
       provide: LLM_CLIENT,
       inject: [AppConfig],
       useFactory: (config: AppConfig) => {
-        if (config.llm.provider === 'groq') return new GroqLlmClient(config.llm);
+        if (config.llm.provider === 'openai-compatible') {
+          const { host } = new URL(config.llm.baseUrl!);
+          new Logger('LlmModule').log(
+            `LLM: ${host} (fast: ${config.llm.modelFast}, smart: ${config.llm.modelSmart})`,
+          );
+          return new OpenAiCompatibleLlmClient(config.llm);
+        }
         new Logger('LlmModule').warn('LLM_PROVIDER=fake: AI features use canned responses');
         return new FakeLlmClient();
       },

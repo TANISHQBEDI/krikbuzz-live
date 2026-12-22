@@ -24,10 +24,17 @@ const EnvSchema = z.object({
   BALL_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2500),
   SIM_SCRIPT_COUNT: z.coerce.number().int().min(1).max(100).default(5),
 
-  LLM_PROVIDER: z.enum(['groq', 'fake']).default('fake'),
-  GROQ_API_KEY: optionalString,
-  GROQ_MODEL_FAST: optionalString,
-  GROQ_MODEL_SMART: optionalString,
+  // Any provider with an OpenAI-compatible chat completions API: Groq, OpenRouter, Gemini, OpenAI, Mistral, Together,
+  // a local Ollama... `fake` = canned answers (tests, no key).
+  LLM_PROVIDER: z.enum(['openai-compatible', 'fake']).default('fake'),
+  LLM_BASE_URL: z.url().optional(),
+  LLM_API_KEY: optionalString,
+  LLM_MODEL_FAST: optionalString,
+  LLM_MODEL_SMART: optionalString,
+  LLM_JSON_MODE: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   LLM_COMMENTARY_PER_MIN: z.coerce.number().int().min(0).default(20),
 
   WS_REPLAY_LIMIT: z.coerce.number().int().min(100).max(100_000).default(5000),
@@ -56,10 +63,13 @@ export abstract class AppConfig {
   declare readonly admin: { email: string; password: string; name: string } | null;
   declare readonly sim: { oversPerInnings: number; ballIntervalMs: number; scriptCount: number };
   declare readonly llm: {
-    provider: 'groq' | 'fake';
-    groqApiKey?: string;
+    provider: 'openai-compatible' | 'fake';
+    baseUrl?: string;
+    apiKey?: string;
     modelFast?: string;
     modelSmart?: string;
+    /** Send response_format=json_object for JSON tasks (turn off for providers that reject it). */
+    jsonMode: boolean;
     commentaryPerMin: number;
   };
   declare readonly ws: { replayLimit: number; maxBufferedBytes: number; recentBalls: number };
@@ -77,8 +87,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const e = parsed.data;
 
-  if (e.LLM_PROVIDER === 'groq' && (!e.GROQ_API_KEY || !e.GROQ_MODEL_FAST || !e.GROQ_MODEL_SMART)) {
-    throw new ConfigError('LLM_PROVIDER=groq needs GROQ_API_KEY, GROQ_MODEL_FAST and GROQ_MODEL_SMART');
+  if (e.LLM_PROVIDER === 'openai-compatible' && (!e.LLM_BASE_URL || !e.LLM_MODEL_FAST)) {
+    throw new ConfigError(
+      'LLM_PROVIDER=openai-compatible needs LLM_BASE_URL and LLM_MODEL_FAST (LLM_API_KEY if the provider requires one)',
+    );
   }
   if (Boolean(e.ADMIN_EMAIL) !== Boolean(e.ADMIN_PASSWORD)) {
     throw new ConfigError('Set both ADMIN_EMAIL and ADMIN_PASSWORD, or neither');
@@ -102,10 +114,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     llm: {
       provider: e.LLM_PROVIDER,
-      groqApiKey: e.GROQ_API_KEY,
-      modelFast: e.GROQ_MODEL_FAST,
-      modelSmart: e.GROQ_MODEL_SMART,
+      baseUrl: e.LLM_BASE_URL?.replace(/\/+$/, ''),
+      apiKey: e.LLM_API_KEY,
+      modelFast: e.LLM_MODEL_FAST,
+      modelSmart: e.LLM_MODEL_SMART ?? e.LLM_MODEL_FAST, // one model is enough
       commentaryPerMin: e.LLM_COMMENTARY_PER_MIN,
+      jsonMode: e.LLM_JSON_MODE,
     },
     ws: {
       replayLimit: e.WS_REPLAY_LIMIT,

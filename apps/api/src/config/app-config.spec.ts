@@ -27,8 +27,21 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, JWT_SECRET: 'short' })).toThrow(/JWT_SECRET/);
   });
 
-  it('requires Groq settings when the provider is groq', () => {
-    expect(() => loadConfig({ ...base, LLM_PROVIDER: 'groq' })).toThrow(/GROQ_API_KEY/);
+  it('requires a base URL and a model for an OpenAI-compatible provider; the smart model defaults to the fast one', () => {
+    expect(() => loadConfig({ ...base, LLM_PROVIDER: 'openai-compatible' })).toThrow(/LLM_BASE_URL/);
+    const cfg = loadConfig({
+      ...base,
+      LLM_PROVIDER: 'openai-compatible',
+      LLM_BASE_URL: 'http://localhost:11434/v1/',
+      LLM_MODEL_FAST: 'small-model',
+    });
+    expect(cfg.llm).toMatchObject({
+      baseUrl: 'http://localhost:11434/v1',
+      apiKey: undefined, // e.g. a local Ollama needs none
+      modelFast: 'small-model',
+      modelSmart: 'small-model',
+      jsonMode: true,
+    });
   });
 
   it('lower-cases the admin email', () => {

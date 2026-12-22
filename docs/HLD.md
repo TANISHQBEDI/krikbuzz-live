@@ -42,7 +42,7 @@ Postgres/MongoDB, ws/Socket.IO, Redis). We pick the most in-demand combination: 
 | Pub/sub, rate limit | **Redis 7 + `ioredis`** | Separate connections for publish and subscribe (a subscribed connection can't run other commands). |
 | Background jobs | **BullMQ** (Redis-backed queues) in the Worker process | Jobs survive a Worker restart; retries and concurrency control built in. |
 | Auth | `@nestjs/jwt` (HS256) + **scrypt** (Node built-in), `JwtAuthGuard` + `RolesGuard` behind one `@Auth('admin')` decorator | Role from DB, never from the request body. |
-| LLM | **Groq** via `groq-sdk`, behind an `LlmClient` interface | Gemini free key as optional 2nd provider. |
+| LLM | **Any OpenAI-compatible provider** (Groq, OpenRouter, Gemini, OpenAI, Ollama…) via plain `fetch`, behind an `LlmClient` interface; chosen by config | No vendor SDK, no lock-in: switching provider is an env change. A non-compatible provider = one new adapter class. |
 | Web | **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4**, PWA via Serwist | Live widgets are client components; scorecard shell can be cached offline. |
 | Tests | **Vitest** (unit), **Supertest** + `ws` client (contract) against real Postgres/Redis | Vitest is NestJS 12's default. |
 | Monorepo | npm workspaces: `apps/api`, `apps/web`, `packages/shared` | |
@@ -111,7 +111,7 @@ flowchart TB
     end
     PG[(PostgreSQL<br/>source of truth)]
     R[(Redis<br/>pub/sub + rate limits)]
-    LLM[[Groq LLM]]
+    LLM[[LLM provider<br/>OpenAI-compatible API]]
 
     W -- HTTPS / WSS --> C --> A1 & H1
     C --> NX
@@ -323,9 +323,10 @@ If the LLM is down, the blocklist still runs and the message is allowed (fail-op
 3. **Validator**: every number in the answer must appear in the facts (or the question). Fail → refusal.
 4. Off-topic / speculative questions ("who will win?", "Kohli's career average") → refusal.
 
-## 9. LLM budget (why commentary isn't "just call Groq per ball")
+## 9. LLM budget (why commentary isn't "just call the LLM per ball")
 
-Groq free tier is roughly **30 requests/min and ~1,000 requests/day per model** (confirm on the console limits page; it changes).
+Free LLM tiers are small: e.g. Groq's is roughly **30 requests/min and ~1,000 requests/day per model**, and other providers' free
+tiers are similar or smaller (check the provider's limits page; they change). The design must work within any of them.
 The simulator produces 1 ball / 2.5 s = **~34,500 balls/day**. So one LLM call per ball would hit the daily cap within the first hour.
 
 Design:
@@ -405,3 +406,4 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 9 | `GET /balls` without `since` | Same as `since=0` (whole history); optional `limit` ≤ 5000 | Decided |
 | 10 | WS replay depth | Newest `WS_REPLAY_LIMIT` (5000) missed balls; older via REST. Protects a `since=0` connect after days of looping (≈34k balls/day) | Decided |
 | 11 | WS greeting | First frame is `match_state` (no `seq`); only `ball` frames carry `seq` | Decided |
+| 12 | LLM provider is config, not code | One adapter for the OpenAI-compatible chat API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_*`) covers Groq, OpenRouter, Gemini, OpenAI, Ollama; no vendor SDK. |

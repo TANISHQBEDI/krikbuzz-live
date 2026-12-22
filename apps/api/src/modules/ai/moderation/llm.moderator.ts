@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { z } from 'zod';
+import { parseJsonObject } from '../../../infra/llm/json-reply.js';
 import type { LlmClient } from '../../../infra/llm/llm-client.js';
 import type { Moderator, Verdict } from './moderator.js';
 
@@ -34,7 +35,7 @@ export class LlmModerator implements Moderator {
         json: true,
         timeoutMs: 1_500,
       });
-      const parsed = Reply.safeParse(JSON.parse(raw));
+      const parsed = Reply.safeParse(parseJsonObject(raw));
       if (!parsed.success) return null;
       return parsed.data.abusive
         ? {

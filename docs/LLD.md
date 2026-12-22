@@ -22,7 +22,7 @@ apps/api/src/
     ball.ts  scoreboard.ts  buckets.ts  over.ts  rng.ts
   infra/
     prisma/  prisma.service.ts (extends PrismaClient, pg adapter)   redis/  redis.service.ts (extends ioredis)
-    llm/  llm-client.ts  groq.client.ts  fake.client.ts  llm.module.ts     [B2 Strategy, B3 Adapter]
+    llm/  llm-client.ts  openai-compatible.client.ts  fake.client.ts  json-reply.ts  llm.module.ts     [B2 Strategy, B3 Adapter]
   modules/
     auth/        auth.controller.ts  auth.service.ts  jwt-auth.guard.ts  roles.guard.ts  roles.decorator.ts
     feed/        matches.controller.ts  feed.service.ts  ball.repository.ts  feed-writer.ts
@@ -57,13 +57,13 @@ All env vars are parsed once at boot with zod. A bad value crashes on startup in
 | `OVERS_PER_INNINGS` | `5` | simulator, predictions |
 | `BALL_INTERVAL_MS` | `2500` (max 3000) | simulator |
 | `SIM_SCRIPT_COUNT` | `5` | simulator seeds |
-| `LLM_PROVIDER` | `groq` (`fake` in tests) | llm |
-| `GROQ_API_KEY`, `GROQ_MODEL_FAST`, `GROQ_MODEL_SMART` | – | llm (fast: commentary/moderation, smart: ask/summary) |
+| `LLM_PROVIDER` | `fake` (`openai-compatible` for real calls) | llm |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`, `LLM_MODEL_SMART`, `LLM_JSON_MODE` | –, –, –, = fast, `true` | llm (fast: commentary/moderation, smart: ask/summary) |
 | `LLM_COMMENTARY_PER_MIN` | `20` | commentary budget |
 | `CHAT_LIMIT`, `CHAT_WINDOW_MS` | `5`, `10000` | chat |
 | `WEB_ORIGIN` | – | CORS |
 
-Model names are config, not code: Groq changes its free-tier model list, so pick current ones from the console.
+Provider and model names are config, not code: free-tier model lists change, so pick current ones from the provider.
 
 ---
 
@@ -545,14 +545,17 @@ export interface LlmClient { complete(req: LlmRequest): Promise<string> }
 // llm.module.ts
 { provide: LLM_CLIENT,
   inject: [AppConfig],
-  useFactory: (cfg) => cfg.llm.provider === 'groq' ? new GroqLlmClient(cfg.llm) : new FakeLlmClient() }
+  useFactory: (cfg) => cfg.llm.provider === 'openai-compatible' ? new OpenAiCompatibleLlmClient(cfg.llm) : new FakeLlmClient() }
 // LlmModule is global (in InfraModule): both processes get the same client. Errors: LlmRateLimitedError (429/quota)
 // and LlmUnavailableError (timeout, network, 5xx); callers decide their fallback. The request also carries `purpose`
 // (moderation | commentary | ask | summary) for logs and the fake.
 ```
 
-`GroqLlmClient` adapts `groq-sdk` (maps `fast`/`smart` to configured model names, applies timeout, converts 429 into a
-typed `LlmRateLimitedError`). `FakeLlmClient` returns canned responses for tests.
+`OpenAiCompatibleLlmClient` speaks the de-facto standard `POST {LLM_BASE_URL}/chat/completions` API with plain `fetch`
+(no vendor SDK): maps `fast`/`smart` to configured model names, applies the timeout, sends `response_format: json_object`
+for JSON tasks unless `LLM_JSON_MODE=false`, converts 429 into `LlmRateLimitedError` and everything else into
+`LlmUnavailableError`, never retries. `parseJsonObject` reads JSON even from models that wrap it in prose or fences.
+`FakeLlmClient` returns deterministic canned responses for tests and keyless runs.
 
 ### 10.2 Commentary — Decorator chain [B1 Decorator]
 

@@ -376,7 +376,7 @@ by moderation *do* count: the limit runs before moderation, so a spammer can't u
 
 ## A10. Cache-aside
 
-**Problem.** The Groq free tier allows roughly 1,000 calls/day per model; the simulator produces ~34,000 balls/day.
+**Problem.** Free LLM tiers allow roughly 1,000 calls/day per model (Groq's, for example); the simulator produces ~34,000 balls/day.
 
 **Why here.** The simulator replays one of 5 seeded scripts, so the same ball facts repeat. Look in the cache first;
 on a miss, compute and store. Also used for the Ask fact sheet (rebuilt only when `last_seq` changes).
@@ -433,7 +433,7 @@ async comment(ball: Ball): Promise<string> {
 }
 ```
 
-In the LLD this becomes a clean Decorator chain: cache → budget → Groq → template.
+In the LLD this becomes a clean Decorator chain: cache → budget → LLM → template.
 
 ---
 
@@ -559,7 +559,7 @@ DB until it has seen some balls).
 |---|---|---|
 | B1 | Decorator | commentary chain: cache → budget → guard → LLM (§10.2) |
 | B2 | Strategy | `LlmClient` providers; simulator `OutcomeStrategy` (§5.2, §10.1) |
-| B3 | Adapter | `GroqLlmClient` wraps `groq-sdk` (§10.1) |
+| B3 | Adapter | `OpenAiCompatibleLlmClient` adapts any OpenAI-compatible LLM API (§10.1) |
 | B4 | Chain of Responsibility | chat moderation; NestJS guard → pipe → handler pipeline (§9.1) |
 | B5 | State | `MatchEngine` states (§5.1) |
 | B6 | Factory | `BallFactory` (§5.3) |
@@ -613,8 +613,8 @@ The composition lives in one place so it stays readable.
 
 ## B2. Strategy
 
-**Problem.** We need to swap *how* something is done without changing the code that uses it: Groq in production, a fake
-in tests, maybe Gemini later; a normal vs "death overs" ball distribution in the simulator.
+**Problem.** We need to swap *how* something is done without changing the code that uses it: a real LLM provider in
+production, a fake in tests; a normal vs "death overs" ball distribution in the simulator.
 
 **Why here.** The caller depends on an interface; the concrete algorithm is chosen at wiring time.
 
@@ -646,41 +646,40 @@ const outcome = strategy.pick(rngFor(ctx.scriptSeed, ctx.deliveryNo), ctx);
 
 ## B3. Adapter
 
-**Problem.** Third-party SDKs have their own shapes (`groq.chat.completions.create({ messages: [...] })`, error classes,
-model ids). If those leak everywhere, changing provider means editing every caller.
+**Problem.** Every LLM provider has its own URL, auth, model ids and error shapes, and vendor SDKs add their own classes
+on top. If those leak into callers, changing provider means editing commentary, moderation, ask and summaries.
 
-**Why here.** `GroqLlmClient` converts *our* `LlmRequest` into Groq's format and Groq's errors into ours. Nothing outside
-`infra/llm` imports `groq-sdk`.
+**Why here.** One adapter converts *our* `LlmRequest` into the OpenAI-compatible chat API that Groq, OpenRouter, Gemini,
+OpenAI, Mistral and Ollama all accept, and converts *their* failures into *our* two error types. Which provider is
+purely config. Nothing outside `infra/llm` knows any provider exists.
 
 ```ts
-export class GroqLlmClient implements LlmClient {
-  private groq: Groq;
-  constructor(private cfg: AppConfig) { this.groq = new Groq({ apiKey: cfg.groqApiKey }); }
+export class OpenAiCompatibleLlmClient implements LlmClient {
+  constructor(private cfg: AppConfig['llm']) {}   // baseUrl, apiKey?, modelFast, modelSmart, jsonMode
 
   async complete(req: LlmRequest): Promise<string> {
-    try {
-      const res = await this.groq.chat.completions.create(
-        {
-          model: req.model === 'fast' ? this.cfg.groqModelFast : this.cfg.groqModelSmart,
-          messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }],
-          max_tokens: req.maxTokens,
-          temperature: req.temperature,
-          ...(req.json ? { response_format: { type: 'json_object' } } : {}),
-        },
-        { timeout: req.timeoutMs ?? 5_000 },
-      );
-      return res.choices[0]?.message?.content?.trim() ?? '';
-    } catch (e) {
-      if (e instanceof Groq.RateLimitError) throw new LlmRateLimitedError();  // our error type
-      throw new LlmUnavailableError(String(e));
-    }
+    const res = await fetch(`${this.cfg.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(this.cfg.apiKey ? { authorization: `Bearer ${this.cfg.apiKey}` } : {}) },
+      body: JSON.stringify({
+        model: req.model === 'smart' ? this.cfg.modelSmart : this.cfg.modelFast,
+        messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }],
+        max_tokens: req.maxTokens, temperature: req.temperature,
+        ...(req.json && this.cfg.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      }),
+      signal: AbortSignal.timeout(req.timeoutMs ?? 5_000),
+    });                                                     // (network/timeout errors → LlmUnavailableError)
+    if (res.status === 429) throw new LlmRateLimitedError(); // our error type, whoever the provider is
+    if (!res.ok) throw new LlmUnavailableError(`HTTP ${res.status}`);
+    return (await res.json()).choices[0].message.content.trim();
   }
 }
 ```
 
-**In the code:** `infra/llm/groq.client.ts` (SDK retries off: callers have their own fallbacks, and retries would burn
-free-tier quota). `infra/llm/llm.module.ts` picks Groq or `FakeLlmClient` from `LLM_PROVIDER`; that choice is the
-Strategy [B2] side of the same interface. The fake is deterministic, so tests and keyless local runs need no network.
+**In the code:** `infra/llm/openai-compatible.client.ts`; tests in `openai-compatible.client.spec.ts` run it against a
+stub server on localhost (request shape, auth only when a key is set, 429 vs other errors, timeout).
+`infra/llm/llm.module.ts` picks it or `FakeLlmClient` from `LLM_PROVIDER`: that choice is the Strategy [B2] side of the
+same interface. A provider without the compatible API (e.g. native Bedrock) would be one more `LlmClient` class.
 
 **Trade-off.** The adapter hides provider-specific features unless we add them to `LlmRequest` deliberately. That's
 the point.
@@ -938,7 +937,7 @@ const EnvSchema = z.object({
   JWT_SECRET: z.string().min(32),
   OVERS_PER_INNINGS: z.coerce.number().int().min(1).max(50).default(5),
   BALL_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2500),
-  LLM_PROVIDER: z.enum(['groq', 'fake']).default('groq'),
+  LLM_PROVIDER: z.enum(['openai-compatible', 'fake']).default('fake'),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema>;

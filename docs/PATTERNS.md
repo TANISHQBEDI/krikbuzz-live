@@ -87,6 +87,8 @@ const ball = await this.prisma.$transaction(async (tx) => {
 `seq` is a Postgres `int` (not `bigint`): JavaScript's `JSON.stringify` can't serialize `BigInt`, and 2 billion balls
 at one per 2.5 s is 170 years.
 
+**In the code:** `apps/api/src/modules/simulator/feed-writer.ts` (seq allocation) and `simulator.service.ts` (Worker-only loop). Test: *seq allocation stays gap-free and unique under 25 concurrent writers* (`test/feed.e2e-spec.ts`).
+
 **Trade-off.** The Worker is a single point of failure for the feed. For production, add leader election (a Redis lock
 with TTL) so a standby Worker takes over.
 
@@ -131,6 +133,8 @@ export const runRate = (s: Scoreboard) =>
 
 Each ball row also stores `scoreAfter = apply(previous, ball)` as a snapshot, so reads don't re-aggregate. The log is
 still the source of truth.
+
+**In the code:** `apps/api/src/domain/scoreboard.ts`. The simulator also uses the log to recover: after a restart, `MatchEngine.resume()` replays the stored deliveries of the current cycle to rebuild its exact state (`simulator.service.ts → restore()`).
 
 **Trade-off.** Slightly more storage; a full recompute is O(balls), tiny for a cricket match.
 
@@ -473,6 +477,8 @@ await sub.subscribe('sim:commands');
 sub.on('message', (_channel, msg) => this.simulator.enqueue(JSON.parse(msg)));
 ```
 
+**In the code:** `modules/simulator/simulate.controller.ts` (API) → `sim:commands` → `simulator.service.ts → handle()` (Worker).
+
 **Trade-off.** Fire-and-forget: if the Worker is down the command is lost and the admin still sees 202. Fine for an
 admin tool.
 
@@ -562,6 +568,8 @@ class WeightedOutcomeStrategy implements OutcomeStrategy {
 const strategy = ctx.isLastOver ? deathOvers : normal;
 const outcome = strategy.pick(rngFor(ctx.scriptSeed, ctx.deliveryNo), ctx);
 ```
+
+**In the code:** `apps/api/src/domain/simulator/outcome-strategy.ts`: `normalOvers` and `deathOvers` (last over: more sixes and wickets) are two `WeightedOutcomeStrategy` instances; the engine picks one per delivery.
 
 **Trade-off.** One more interface. Pays off immediately in tests (`FakeLlmClient`).
 
@@ -698,6 +706,8 @@ export class MatchEngine {
 }
 ```
 
+**In the code:** `apps/api/src/domain/simulator/match-engine.ts` with states `InningsInProgress`, `InningsBreak`, `MatchOver`.
+
 **Trade-off.** More small classes than a switch. Worth it once there are 3+ states with different behaviour.
 
 ---
@@ -726,6 +736,8 @@ export const BallFactory = {
   },
 };
 ```
+
+**In the code:** `apps/api/src/domain/simulator/ball-factory.ts` (also returns `ranRuns`, which decides whether the batters swap ends). Tests: `ball-factory.spec.ts`.
 
 **Trade-off.** None worth worrying about; it's a plain function grouped under a name.
 
@@ -824,6 +836,8 @@ export class BallRepository {
   }
 }
 ```
+
+**In the code:** `apps/api/src/modules/feed/ball.repository.ts`.
 
 **Trade-off.** Prisma is already a data-access layer, so this is a thin wrapper. We keep it thin: no generic
 `Repository<T>`, just named queries.

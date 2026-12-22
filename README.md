@@ -70,8 +70,8 @@ All settings are environment variables, validated at startup (see `.env.example`
 ## Roadmap
 
 - [x] Skeleton: monorepo, config, Prisma schema + migration, health, error format, CI
-- [ ] Auth + roles (M1)
-- [ ] Simulator + feed + scoreboard (M2)
+- [x] Auth + roles (M1)
+- [x] Simulator + feed + scoreboard (M2)
 - [ ] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
 - [ ] Predictions + leaderboard (M4)
 - [ ] Chat + rate limit + moderation (M5)

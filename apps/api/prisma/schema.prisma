@@ -89,8 +89,13 @@ model Ball {
   wicketKind  String?    @map("wicket_kind")
   playerOut   String?    @map("player_out")
   scoreAfter  Json       @map("score_after") // ScoreSnapshot after this ball
-  commentary  String?
-  createdAt   DateTime   @default(now()) @map("created_at")
+
+  overCompleted    Boolean @default(false) @map("over_completed") // 6th legal ball of the over
+  inningsCompleted Boolean @default(false) @map("innings_completed")
+  matchCompleted   Boolean @default(false) @map("match_completed")
+
+  commentary String?
+  createdAt  DateTime @default(now()) @map("created_at")
 
   match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
 

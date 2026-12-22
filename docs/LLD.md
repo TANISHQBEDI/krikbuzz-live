@@ -118,6 +118,9 @@ model Ball {
   wicketKind  String?    @map("wicket_kind")
   playerOut   String?    @map("player_out")
   scoreAfter  Json       @map("score_after")         // { runs, wickets, overs, runRate, target? }
+  overCompleted    Boolean @default(false) @map("over_completed")     // 6th legal ball of the over
+  inningsCompleted Boolean @default(false) @map("innings_completed")
+  matchCompleted   Boolean @default(false) @map("match_completed")
   commentary  String?
   createdAt   DateTime   @default(now()) @map("created_at")
   @@unique([matchId, seq])                           // ordering guarantee
@@ -181,8 +184,9 @@ model InningsSummary {
 
 (Relations are omitted above for brevity; `Ball`, `Prediction`, `ChatMessage` have FKs to `Match`/`User`.)
 
-**Seed:** migration + seed script create match `demo` (`India` vs `Australia`, squads in `simulator/squads.ts`) and
-the admin user from env. Signup never creates admins.
+**Seed:** the seed script and the Worker (on boot) upsert match `demo` (`India` vs `Australia`). Squads in
+`domain/simulator/squads.ts` use **fictional player names**: the simulator invents performances and must not attach
+made-up numbers to real people. The admin user is seeded by the API from env. Signup never creates admins.
 
 ---
 
@@ -251,8 +255,8 @@ classDiagram
       +bowl(ctx): BallDraft
     }
     class InningsInProgress
-    class InningsComplete
-    class MatchComplete
+    class InningsBreak
+    class MatchOver
     class OutcomeStrategy {
       <<interface>>
       +pick(rng, ctx): Outcome
@@ -268,8 +272,8 @@ classDiagram
     SimulatorService --> FeedWriter
     MatchEngine --> MatchState
     MatchState <|.. InningsInProgress
-    MatchState <|.. InningsComplete
-    MatchState <|.. MatchComplete
+    MatchState <|.. InningsBreak
+    MatchState <|.. MatchOver
     InningsInProgress --> OutcomeStrategy
     InningsInProgress --> BallFactory
     OutcomeStrategy <|.. WeightedOutcomeStrategy
@@ -282,9 +286,9 @@ over, legalBallsInOver, score: ScoreSnapshot, target?, deliveryNo, scriptSeed`.
 
 | State | `bowl()` does | Transition |
 |---|---|---|
-| `InningsInProgress` | picks an outcome, builds the ball, updates batters/bowler/score | → `InningsComplete` when overs done, 10 wickets, or target reached |
-| `InningsComplete` | starts innings 2 (swap teams, set target), bowls its first ball immediately | → `InningsInProgress` |
-| `MatchComplete` | bumps `cycle`, picks `scriptSeed = cycle % SIM_SCRIPT_COUNT`, resets, bowls first ball | → `InningsInProgress` |
+| `InningsInProgress` | picks an outcome, builds the ball, updates batters/bowler/score | → `InningsBreak` when overs done, 10 wickets, or target reached; → `MatchOver` after innings 2 |
+| `InningsBreak` | starts innings 2 (swap teams, set target), bowls its first ball immediately | → `InningsInProgress` |
+| `MatchOver` | bumps `cycle`, picks `scriptSeed = cycle % SIM_SCRIPT_COUNT`, resets, bowls first ball | → `InningsInProgress` |
 
 Every state returns a ball on every tick, so the 3-second rule holds through innings and match changes. The engine
 emits flags with each draft: `overCompleted`, `inningsCompleted`, `matchCompleted`.
@@ -322,7 +326,10 @@ tick():
   scheduleNext()                                        // setTimeout(tick, intervalMs)
 ```
 
-- `ball` command: runs `tick()` immediately (and reschedules the timer).
+- `ball` command: live → bowl now and reschedule; paused → bowl exactly one ball (step through the match).
+- A failed tick (e.g. DB blip) calls `restore()`, so the engine and the stored log never disagree.
+- Restart: `restore()` counts the current cycle's balls, replays them with `MatchEngine.resume()`, and checks the last
+  replayed delivery equals the stored one; if not (e.g. `OVERS_PER_INNINGS` changed), it starts a new cycle.
 - `pause` auto-resumes after 60 s so the "always live" demo can't be left paused.
 - Recursive `setTimeout` (not `setInterval`) so a slow DB write never causes two overlapping ticks.
 

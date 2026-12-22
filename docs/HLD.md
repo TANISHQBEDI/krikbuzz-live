@@ -393,3 +393,5 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 5 | Admin credentials for graders | Seeded from env, shared in the submission | Decided |
 | 6 | Hosting | Oracle Cloud Always Free (user creating the account) | Decided 2026-12-22 |
 | 7 | Leaderboard scope | All-time points per match id (across loops) | Assumed |
+| 8 | Player names | Real team names, **fictional players** (the simulator invents stats; no fake numbers on real people) | Decided |
+| 9 | `GET /balls` without `since` | Same as `since=0` (whole history); optional `limit` ≤ 5000 | Decided |

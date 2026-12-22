@@ -24,6 +24,21 @@ export interface MatchSummary {
   score: ScoreSnapshot | null;
 }
 
+/** The innings/over a fan can still predict: the next over that hasn't started. */
+export interface OverRef {
+  innings: number;
+  over: number;
+}
+
+export interface MatchDetail extends MatchSummary {
+  oversPerInnings: number;
+  cycle: number;
+  battingTeam: string | null;
+  /** Last ball bowled, if any. */
+  lastBall: BallMessage | null;
+  nextOver: OverRef;
+}
+
 export interface MatchesResponse {
   matches: MatchSummary[];
 }

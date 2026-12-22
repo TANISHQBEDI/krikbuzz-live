@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { ApiError } from '@krikbuzz/shared';
 import type { Response } from 'express';
+import { RateLimitedException } from './rate-limited.exception.js';
 
 const DEFAULT_CODES: Record<number, string> = {
   400: 'validation_failed',
@@ -45,6 +46,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
           ? obj.message
           : exception.message;
       const payload: ApiError = { error, message, ...(obj.details ? { details: obj.details } : {}) };
+      if (exception instanceof RateLimitedException)
+        res.setHeader('Retry-After', String(exception.retryAfterSeconds));
       res.status(status).json(payload);
       return;
     }

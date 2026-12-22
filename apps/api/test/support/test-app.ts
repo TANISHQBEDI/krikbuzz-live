@@ -1,14 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import request from 'supertest';
 import type { AuthResponse } from '@krikbuzz/shared';
 import { ApiModule } from '../../src/api.module.js';
 import { configureApp } from '../../src/app.setup.js';
 
-/** Boots the real API module (real Postgres + Redis) with the production HTTP pipeline. */
-export async function createTestApp(): Promise<INestApplication> {
-  const moduleRef = await Test.createTestingModule({ imports: [ApiModule] }).compile();
+/**
+ * Boots the real API module (real Postgres + Redis) with the production HTTP pipeline.
+ * `override` can swap a provider, e.g. an LLM client that is down.
+ */
+export async function createTestApp(
+  override: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+): Promise<INestApplication> {
+  const moduleRef = await override(Test.createTestingModule({ imports: [ApiModule] })).compile();
   const app = moduleRef.createNestApplication();
   configureApp(app);
   await app.init();

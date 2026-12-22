@@ -84,7 +84,7 @@ All settings are environment variables, validated at startup (see `.env.example`
 - [x] Simulator + feed + scoreboard (M2)
 - [x] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
 - [x] Predictions + leaderboard (M4)
-- [ ] Chat + rate limit + moderation (M5)
+- [x] Chat + rate limit + moderation (M5)
 - [ ] AI commentary, Ask the match, innings summary (M6, G2)
 - [ ] Web UI (M7) + PWA
 - [ ] Deployment (Oracle Cloud) + load test

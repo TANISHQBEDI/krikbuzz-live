@@ -364,7 +364,13 @@ async tryAcquire(matchId: string, userId: string): Promise<boolean> {
 }
 ```
 
-**Trade-off.** One Redis round-trip (~1 ms) per chat message. Rejected attempts don't count, matching the spec exactly.
+**In the code:** `infra/rate-limit/sliding-window.limiter.ts` (the script also returns how long until the oldest entry
+leaves the window → `Retry-After`, set by `common/rate-limited.exception.ts` + the global exception filter), used by
+`modules/chat/chat.service.ts`. Tests: *the 6th message gets 429 with Retry-After, even when spread across both
+instances*; *8 at once → exactly 5 accepted* (the Lua script is atomic); *the window slides*.
+
+**Trade-off.** One Redis round-trip (~1 ms) per chat message. Attempts rejected with 429 don't count. Messages blocked
+by moderation *do* count: the limit runs before moderation, so a spammer can't use blocked messages to burn LLM quota.
 
 ---
 
@@ -672,6 +678,10 @@ export class GroqLlmClient implements LlmClient {
 }
 ```
 
+**In the code:** `infra/llm/groq.client.ts` (SDK retries off: callers have their own fallbacks, and retries would burn
+free-tier quota). `infra/llm/llm.module.ts` picks Groq or `FakeLlmClient` from `LLM_PROVIDER`; that choice is the
+Strategy [B2] side of the same interface. The fake is deterministic, so tests and keyless local runs need no network.
+
 **Trade-off.** The adapter hides provider-specific features unless we add them to `LlmRequest` deliberately. That's
 the point.
 
@@ -724,6 +734,12 @@ export function Auth(...roles: Role[]) {
 @Auth('admin')            // fan → 403, no token → 401
 simulate() { ... }
 ```
+
+**In the code (moderation):** `modules/ai/moderation/` — `blocklist.moderator.ts` (normalizes case, leetspeak, accents,
+stretched letters and spaced-out letters like `f.u.c.k`; short words must match whole words so "class" and
+"Scunthorpe" pass), `llm.moderator.ts` (fail-open), `moderation.pipeline.ts`. The chain order lives in one place,
+`ai.module.ts`. Tests: `moderation.spec.ts` (*the LLM is never called for blocklisted words*) and `chat.e2e-spec.ts`
+(*LLM down → subtle messages pass, the blocklist still blocks*).
 
 **Trade-off.** Harder to see the full decision at a glance; keep the chain list in one place.
 

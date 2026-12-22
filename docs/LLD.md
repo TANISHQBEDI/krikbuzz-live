@@ -498,14 +498,17 @@ Ties share a rank. At 100k fans this moves to a Redis sorted set (`ZINCRBY` when
 
 ```
 POST /api/matches/:id/chat { text }
-  JwtAuthGuard
-  → ValidationPipe: text trimmed, 1..280 chars
-  → RateLimiter.tryAcquire(matchId, userId)       false → 429 { error: 'rate_limited' }, Retry-After   [A9]
-  → ModerationPipeline.check(text)                 blocked → 422 { error: 'blocked_by_moderation', reason }
+  @Auth()                                           no/invalid token → 401
+  → ValidationPipe: control chars stripped, trimmed, 1..280 chars, no extra fields → else 400
+  → match exists                                    → else 404
+  → SlidingWindowLimiter.tryAcquire(`chat:${matchId}:${userId}`, 5, 10 s)
+                                                    false → 429 { error: 'rate_limited' } + Retry-After (s)   [A9]
+  → ModerationPipeline.check(text)                  blocked → 422 { error: 'blocked_by_moderation' }
+                                                    (the log records who and which moderator, never the text)
   → insert ChatMessage
-  → publisher.publish(matchId, { type: 'chat', id, user: name, text, at })
-  → 201 message
-GET /api/matches/:id/chat?before=<id>&limit=50   (history, newest first)
+  → publisher.publish(matchId, { type: 'chat', id, user: name, text, at })   → every API instance → every fan
+  → 201 { type: 'chat', id, user, text, at }
+GET /api/matches/:id/chat?before=<id>&limit=50 → { messages: [...] }   (public, newest first, limit 1..100)
 ```
 
 ### 9.1 Moderation — Chain of Responsibility [B4]
@@ -514,8 +517,10 @@ GET /api/matches/:id/chat?before=<id>&limit=50   (history, newest first)
 interface Moderator { check(text: string): Promise<Verdict | null> }   // null = "not my call, pass it on"
 
 ModerationPipeline([
-  new BlocklistModerator(words),     // normalizes (lower-case, l33t → letters, repeated chars) then matches; instant, free
-  new LlmModerator(llm),             // asks the fast model for {"abusive": bool, "reason": string}, JSON mode, 1.5 s timeout
+  new BlocklistModerator(),          // normalizes (case, l33t, accents, stretched + spaced-out letters), whole-word match;
+                                     // 5+ letter terms also searched in the letters-only text; English + Hinglish list
+  new LlmModerator(llm),             // fast model → {"abusive": bool, "category": ...}, JSON mode, temp 0, 1.5 s timeout;
+                                     // message wrapped in <<< >>> as data; banter about play is explicitly allowed
 ])                                   // end of chain → allow
 ```
 
@@ -540,7 +545,10 @@ export interface LlmClient { complete(req: LlmRequest): Promise<string> }
 // llm.module.ts
 { provide: LLM_CLIENT,
   inject: [AppConfig],
-  useFactory: (cfg) => cfg.llmProvider === 'fake' ? new FakeLlmClient() : new GroqLlmClient(cfg) }
+  useFactory: (cfg) => cfg.llm.provider === 'groq' ? new GroqLlmClient(cfg.llm) : new FakeLlmClient() }
+// LlmModule is global (in InfraModule): both processes get the same client. Errors: LlmRateLimitedError (429/quota)
+// and LlmUnavailableError (timeout, network, 5xx); callers decide their fallback. The request also carries `purpose`
+// (moderation | commentary | ask | summary) for logs and the fake.
 ```
 
 `GroqLlmClient` adapts `groq-sdk` (maps `fast`/`smart` to configured model names, applies timeout, converts 429 into a

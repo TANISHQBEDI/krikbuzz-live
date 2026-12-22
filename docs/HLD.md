@@ -220,7 +220,7 @@ the exact scoreboard after that ball: clients never compute cricket rules themse
 | `GET /api/matches/:id/leaderboard` | – | `{ "leaderboard": [{ userId, name, points, rank }] }` | 404 |
 | `GET /api/matches/:id/predictions/me` * | fan/admin | `{ predictions, totalPoints, rank }` | 401, 404 |
 | `POST /api/matches/:id/chat` `{text}` | fan/admin | `201` message | 401, 422 `blocked_by_moderation`, 429 + `Retry-After` |
-| `GET /api/matches/:id/chat?before=` * | – | recent messages | |
+| `GET /api/matches/:id/chat?before=&limit=` * | – | `{ messages: [...] }` newest first | 404 |
 | `POST /api/matches/:id/ask` `{question}` | fan/admin | `{ "answer": "..." }` (refusals are also 200) | 401, 429 |
 | `POST /api/matches/:id/simulate` `{action?}` | **admin** | `202` | 401, 403 for fans |
 

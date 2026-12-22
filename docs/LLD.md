@@ -378,10 +378,18 @@ classDiagram
     }
     class FanConnection {
       -lastSentSeq
-      -replaying
-      -pending: OutMsg[]
+      -queue: Item[]
+      -pumping
+      +start(greeting)
       +deliver(msg)
-      +replay()
+      +resync()
+    }
+    class RecentBalls {
+      +add(msg)
+      +after(since, limit)
+    }
+    class ReplaySource {
+      +ballsAfter(matchId, since, limit)
     }
     class RedisSubscriber {
       +onModuleInit() psubscribe match:*
@@ -394,16 +402,25 @@ classDiagram
     WsGateway --> FanConnection
     RedisSubscriber --> Hub
     Hub o-- FanConnection
+    Hub o-- RecentBalls
+    FanConnection --> ReplaySource
+    ReplaySource --> RecentBalls
 ```
 
-- **`WsGateway`.** Creates `new WebSocketServer({ server: httpServer, path: '/ws' })`. On connection: parse
-  `matchId` (required; unknown → close `1008`) and `since` (optional int). Creates a `FanConnection`, `hub.add`,
-  sends `match_state`, then `conn.replay()` [A5]. On close: `hub.remove`.
+- **`WsGateway`.** `new WebSocketServer({ noServer: true, perMessageDeflate: false })`, attached to Nest's HTTP
+  server's `upgrade` event for path `/ws`. Validates before accepting: `matchId` required (400), `since` optional
+  non-negative integer (400), match must exist (404); rejections are plain HTTP responses. On accept: create a
+  `FanConnection`, `hub.add` (live messages start queuing), then `conn.start(match_state)` [A5].
+- **`FanConnection`.** One serial queue per socket holding the initial replay, live messages and gap back-fills.
+  Drops `seq ≤ lastSentSeq`; back-fills when `seq > lastSentSeq + 1`. Replay pages 500 balls at a time and pauses while
+  `bufferedAmount` is above half the limit. Replay depth capped at `WS_REPLAY_LIMIT`.
+- **`ReplaySource`.** `ballsAfter(matchId, since, limit)`: the hub's `RecentBalls` ring buffer first [A14], Postgres
+  otherwise.
 - **Heartbeat.** Every 25 s: sockets that didn't answer the last ping are `terminate()`d; others get `ping()`.
-- **`Hub.broadcast`.** Loops over the room. Checks `bufferedAmount` [A7], then `conn.deliver`. The JSON string is
-  shared, never re-serialized per socket.
-- **`RedisSubscriber`.** Dedicated ioredis connection, `psubscribe('match:*')`; extracts `seq` once per message and
-  calls `hub.broadcast` [A4]. On Redis reconnect, every connection runs `replay()` to back-fill anything missed.
+- **`Hub.broadcast`.** Parses `seq` once per message, adds balls to the ring buffer, then loops over the room: sockets
+  over `WS_MAX_BUFFERED_BYTES` are terminated (the client reconnects and replays) [A7], others get `conn.deliver`.
+- **`RedisSubscriber`.** Dedicated ioredis connection, `psubscribe('match:*')` → `hub.broadcast` [A4]. On a Redis
+  *re*connect: `hub.resyncAll()` clears the ring buffers and makes every connection catch up from the DB.
 - **`EventPublisher`.** Used by the Worker (balls, commentary, over results, summaries) and the API (chat). Publishes
   `JSON.stringify(msg)` to `match:{id}`.
 - **Message types** live in `packages/shared/messages.ts` as a discriminated union on `type`, so the web client's

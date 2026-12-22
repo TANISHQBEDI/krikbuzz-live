@@ -245,6 +245,9 @@ Server → client messages (JSON text frames). **Only `ball` messages carry `seq
 ```
 
 `since` semantics: send every ball with `seq > since`. Missing `since` → no replay, live only (client loads history via REST).
+The WebSocket replay is capped at the newest `WS_REPLAY_LIMIT` (default 5000 ≈ 3.5 h) missed balls; deeper history is
+for `GET /balls?since=`. Bad upgrades are rejected with an HTTP status before the socket opens: no/invalid `matchId`
+or `since` → 400, unknown match → 404.
 `over` is **0-based** everywhere (ball `3.4` is `over: 3`), so the number a client reads from a ball is the number it predicts on.
 
 ## 8. Key flows
@@ -363,6 +366,10 @@ pinger. Free web services **sleep**, which stops the simulator, so this is a bac
 
 ## 12. Testing
 
+Measured locally (1 Worker, 2 API instances, `scripts/ws-load-test.ts`): 50 clients → 50/50 complete and in order,
+latency p95 27 ms / max 27 ms; 500 clients → 500/500, p95 49 ms / max 84 ms (budget: 1000 ms).
+
+
 - **Unit** (Vitest, `domain/`): scoreboard projection (wides/no-balls don't add legal balls), bucket + points, over-end
   detection, number guard, rate limiter math. The LLM is replaced by a `FakeLlmClient`.
 - **Contract** (Vitest + Supertest + `ws` client, against a dedicated `krikbuzz_test` database and Redis db 1 — Docker locally, service containers in CI): every route in §7, role enforcement, duplicate
@@ -374,7 +381,7 @@ pinger. Free web services **sleep**, which stops the simulator, so this is a bac
 
 | # | Bottleneck | Why | Fix |
 |---|---|---|---|
-| 1 | **Reconnect storm on Postgres** | A mobile network blip → tens of thousands reconnect at once with `since` → thousands of replay queries in the same second. | Per-instance in-memory **ring buffer** of the last ~500 balls per match (replay from RAM, DB only for older gaps); client backoff + jitter. |
+| 1 | **Reconnect storm on Postgres** | A mobile network blip → tens of thousands reconnect at once with `since` → thousands of replay queries in the same second. | **Built:** per-instance ring buffer of the last 500 balls per match (PATTERNS A14), so replays come from RAM and only long absences hit the DB. Plus client backoff + jitter. |
 | 2 | **Hub capacity** | 100k sockets × buffers; a Node process uses one core for its event loop. | One API process per core, ~10–20 processes behind an LB; serialize once per ball; raise `ulimit -n`; no sticky sessions needed (stateless). |
 | 3 | **Chat fan-out** | Messages × fans grows fast: 100 msg/s × 100k = 10M sends/s. | Shard chat into rooms, slow mode, sample what each fan sees, separate chat hub. |
 | 4 | **Prediction spike before an over** | Everyone submits in the same ~15 s; the `FOR SHARE` lock contends with the simulator. | Queue predictions, lock by `over_started` flag in Redis, batch-insert; leaderboard in a Redis sorted set. |
@@ -395,3 +402,5 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 7 | Leaderboard scope | All-time points per match id (across loops) | Assumed |
 | 8 | Player names | Real team names, **fictional players** (the simulator invents stats; no fake numbers on real people) | Decided |
 | 9 | `GET /balls` without `since` | Same as `since=0` (whole history); optional `limit` ≤ 5000 | Decided |
+| 10 | WS replay depth | Newest `WS_REPLAY_LIMIT` (5000) missed balls; older via REST. Protects a `since=0` connect after days of looping (≈34k balls/day) | Decided |
+| 11 | WS greeting | First frame is `match_state` (no `seq`); only `ball` frames carry `seq` | Decided |

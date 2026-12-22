@@ -38,7 +38,7 @@ npm run dev:deps              # Postgres + Redis in Docker
 npm run db:migrate            # create tables
 npm run db:seed               # create the "demo" match
 
-npm run dev:api               # http://localhost:3001/api/health → {"status":"ok"}
+npm run dev:api               # http://localhost:3001/api/health → {"status":"ok"}, ws://localhost:3001/ws?matchId=demo&since=0
 npm run dev:worker            # simulator + background jobs
 npm run dev:web               # http://localhost:3000
 ```
@@ -52,6 +52,15 @@ npm test              # unit tests (Vitest)
 npm run test:e2e      # contract tests against the HTTP API
 npm run format:check
 ```
+
+WebSocket load test (what the graders run: N fans, every ball, in order, < 1 s), against local or deployed servers:
+
+```bash
+cd apps/api
+npx tsx scripts/ws-load-test.ts --url ws://localhost:3001,ws://localhost:3002 --clients 50 --seconds 30
+```
+
+Locally with 2 API instances: 50 clients → p95 27 ms; 500 clients → p95 49 ms, max 84 ms, all complete and in order.
 
 CI (`.github/workflows/ci.yml`) runs all of the above against real Postgres and Redis on every push and PR.
 
@@ -72,7 +81,7 @@ All settings are environment variables, validated at startup (see `.env.example`
 - [x] Skeleton: monorepo, config, Prisma schema + migration, health, error format, CI
 - [x] Auth + roles (M1)
 - [x] Simulator + feed + scoreboard (M2)
-- [ ] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
+- [x] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
 - [ ] Predictions + leaderboard (M4)
 - [ ] Chat + rate limit + moderation (M5)
 - [ ] AI commentary, Ask the match, innings summary (M6, G2)

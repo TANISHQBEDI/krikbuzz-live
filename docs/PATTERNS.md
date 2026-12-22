@@ -21,6 +21,7 @@ Quick index:
 | A11 | Graceful degradation (fallback + budget) | LLM down or over quota |
 | A12 | Grounded generation + output guard | Ask the match |
 | A13 | Command message | admin `/simulate` → Worker |
+| A14 | In-memory ring buffer of recent events | reconnect replay without hitting Postgres |
 
 ---
 
@@ -161,6 +162,8 @@ sub.on('pmessage', (_pattern, channel, json) => {
 });
 ```
 
+**In the code:** `infra/events/event-publisher.ts` (publish) and `modules/realtime/redis-subscriber.ts` (subscribe; on reconnect it calls `hub.resyncAll()` so connections back-fill anything published while Redis was away). Test: *G1: fans on two different API instances both get every ball via Redis*.
+
 **Trade-off.** Redis pub/sub is fire-and-forget: an instance that is briefly disconnected misses messages. That's OK
 because Postgres is the source of truth and A5 back-fills any gap by `seq`.
 
@@ -169,60 +172,67 @@ because Postgres is the source of truth and A5 back-fills any gap by `seq`.
 ## A5. Subscribe-then-Replay (gap-free catch-up)
 
 **Problem.** A fan reconnects with `since=100`. If we read balls 101..140 from the DB and *then* start listening, ball
-141 can be published in between and is lost forever. If we listen first, ball 140 may arrive twice.
+141 can be published in between and is lost forever. If we listen first, ball 140 may arrive twice. And Redis pub/sub
+can drop a message (A4), leaving a hole.
 
 **Why here.** This is M3 and the #1 walkthrough question.
 
-**How.** 1) register the socket so live messages start **buffering**, 2) replay from DB, 3) flush the buffer, dropping
-anything with `seq ≤ lastSentSeq`. A live ball with a gap (`seq > lastSentSeq + 1`) triggers a DB back-fill.
+**How.** 1) register the socket with the hub *first*, so live messages start **queuing**; 2) a single serial "pump"
+sends the replay (balls with `seq > since`), then drains the queue; 3) a ball with `seq ≤ lastSentSeq` is dropped
+(overlap), a ball with `seq > lastSentSeq + 1` triggers a back-fill from the DB first (hole). One queue per socket means
+replay, live and back-fill can never interleave out of order.
 
 ```ts
 export class FanConnection {
-  private replaying = true;
-  private pending: OutMsg[] = [];
+  private readonly queue: Item[] = [{ kind: 'resync' }]; // replay always runs first
+  private pumping = false;
 
-  constructor(readonly ws: WebSocket, private lastSentSeq: number,
-              private feed: FeedService, private matchId: string) {}
+  constructor(readonly ws: WebSocket, readonly matchId: string, private lastSentSeq: number | null,
+              private source: BallSource, private opts: FanConnectionOptions) {}
 
-  /** Called by the hub for every live message. Never awaits. */
+  /** From the hub, for every live message. Never blocks. */
   deliver(msg: OutMsg) {
-    if (this.replaying) { this.pending.push(msg); return; }
-    if (msg.seq !== undefined && msg.seq > this.lastSentSeq + 1) {   // gap → back-fill first
-      this.pending.push(msg);
-      void this.replay();
-      return;
-    }
-    this.send(msg);
+    this.queue.push({ kind: 'msg', msg });
+    if (this.started && !this.pumping) void this.pump();
   }
 
-  async replay() {
-    this.replaying = true;
-    const missed = await this.feed.ballsAfter(this.matchId, this.lastSentSeq); // ordered by seq
-    for (const b of missed) this.send(toBallMessage(b));
-    for (const msg of this.pending.splice(0)) this.send(msg);
-    this.replaying = false;
+  private async pump() {
+    this.pumping = true;
+    while (this.queue.length && this.open) {
+      const item = this.queue.shift()!;
+      if (item.kind === 'resync') { await this.catchUp(Infinity); continue; }      // replay
+      const { msg } = item;
+      if (msg.seq !== undefined && this.lastSentSeq !== null && msg.seq > this.lastSentSeq + 1)
+        await this.catchUp(msg.seq - 1);                                           // hole → back-fill
+      this.send(msg);
+    }
+    this.pumping = false;
   }
 
   private send(msg: OutMsg) {
     if (msg.seq !== undefined) {
-      if (msg.seq <= this.lastSentSeq) return;   // duplicate from the overlap → drop
+      if (this.lastSentSeq !== null && msg.seq <= this.lastSentSeq) return;       // duplicate → drop
       this.lastSentSeq = msg.seq;
     }
     this.ws.send(msg.json);
   }
 }
 
-// on 'connection' for /ws?matchId=demo&since=100
-const conn = new FanConnection(ws, since, feed, matchId);
-hub.add(matchId, conn);   // 1. subscribe FIRST
-await conn.replay();      // 2. replay from DB, 3. flush buffered live messages
+// ws.gateway.ts — on connection
+const conn = new FanConnection(ws, matchId, since, replaySource, opts);
+hub.add(conn);                          // 1. subscribe FIRST
+void conn.start(JSON.stringify(state)); // 2. greet + replay, 3. live
 ```
 
-Node is single-threaded, so `deliver` and `replay` never run at the same instant; the `replaying` flag is enough to
-keep ordering correct across the `await`.
+Node is single-threaded, so there is no lock: the `pumping` flag plus one queue is enough to keep order across `await`s.
 
-**Trade-off.** Every reconnect queries Postgres. At 100k fans that's the first thing to break → serve recent balls from
-an in-memory ring buffer instead (HLD §13).
+**In the code:** `apps/api/src/modules/realtime/fan-connection.ts`, `ws.gateway.ts`. Tests: `fan-connection.spec.ts`
+(injects live balls in the middle of a replay) and `test/realtime.e2e-spec.ts` (20 fans joining during a burst of
+30 balls across 2 instances: all receive 1..40 exactly once, in order; a ball whose Redis message was lost is back-filled).
+
+**Trade-off.** Replays read the DB, which is what breaks first at 100k fans; A14 serves recent balls from memory
+instead. The WebSocket replay is capped (`WS_REPLAY_LIMIT`, default 5000 balls ≈ 3.5 h); older history is for
+`GET /balls?since=`.
 
 ---
 
@@ -278,6 +288,8 @@ broadcast(matchId: string, json: string) {
   }
 }
 ```
+
+**In the code:** `modules/realtime/hub.ts → broadcast()` (threshold `WS_MAX_BUFFERED_BYTES`, default 1 MB); long replays also pause while the socket's buffer is above half of it (`fan-connection.ts → waitForDrain()`).
 
 **Trade-off.** A very slow fan may be disconnected repeatedly. That's the right outcome: they still get every ball and
 everyone else stays fast.
@@ -481,6 +493,55 @@ sub.on('message', (_channel, msg) => this.simulator.enqueue(JSON.parse(msg)));
 
 **Trade-off.** Fire-and-forget: if the Worker is down the command is lost and the admin still sees 202. Fine for an
 admin tool.
+
+---
+
+## A14. In-memory ring buffer of recent events
+
+**Problem.** After a network blip, thousands of phones reconnect in the same second, each asking "balls after
+`since`". If every one of those is a Postgres query, the database becomes the bottleneck (HLD §13, #1).
+
+**Why here.** Almost every reconnecting fan missed only the last few balls. Each API instance already sees every ball
+live, so it keeps the last `WS_RECENT_BALLS` (default 500) per match in a ring buffer and answers from memory. Only a
+fan who was away longer than that goes to the DB.
+
+The buffer must never serve a replay with a hole in it, so it is always a **contiguous** run of seqs: a gap (lost
+message) resets it, and a Redis reconnect clears it. If it can't answer completely it returns `null` and the caller
+asks the DB.
+
+```ts
+export class RecentBalls {
+  private items: OutMsg[] = [];
+  constructor(private readonly capacity: number) {}
+
+  add(msg: OutMsg & { seq: number }) {
+    const last = this.lastSeq;
+    if (last !== null && msg.seq <= last) return;               // duplicate
+    if (last !== null && msg.seq !== last + 1) this.items = []; // gap → start over
+    this.items.push(msg);
+    if (this.items.length > this.capacity) this.items.shift();
+  }
+
+  /** null = "I don't reach back far enough, ask the database". */
+  after(since: number, limit: number): OutMsg[] | null {
+    const first = this.items[0]?.seq;
+    if (first === undefined || since + 1 < first) return null;
+    const start = since + 1 - first;                            // contiguous → index is arithmetic
+    return this.items.slice(start, start + limit);
+  }
+}
+
+// replay-source.ts
+async ballsAfter(matchId: string, since: number, limit: number) {
+  return this.hub.recentFor(matchId).after(since, limit)       // memory first
+      ?? (await this.balls.after(matchId, since, limit)).map(toOutMsg); // then Postgres
+}
+```
+
+**In the code:** `modules/realtime/recent-balls.ts`, `replay-source.ts`. Tests: `recent-balls.spec.ts`.
+
+**Trade-off.** ~500 × ~450 bytes ≈ 225 KB per match per instance, and a fresh instance starts empty (falls back to the
+DB until it has seen some balls).
 
 ---
 

@@ -30,6 +30,14 @@ const EnvSchema = z.object({
   GROQ_MODEL_SMART: optionalString,
   LLM_COMMENTARY_PER_MIN: z.coerce.number().int().min(0).default(20),
 
+  WS_REPLAY_LIMIT: z.coerce.number().int().min(100).max(100_000).default(5000),
+  WS_MAX_BUFFERED_BYTES: z.coerce
+    .number()
+    .int()
+    .min(64 * 1024)
+    .default(1024 * 1024),
+  WS_RECENT_BALLS: z.coerce.number().int().min(0).max(10_000).default(500),
+
   CHAT_LIMIT: z.coerce.number().int().min(1).default(5),
   CHAT_WINDOW_MS: z.coerce.number().int().min(1000).default(10_000),
 });
@@ -54,6 +62,7 @@ export abstract class AppConfig {
     modelSmart?: string;
     commentaryPerMin: number;
   };
+  declare readonly ws: { replayLimit: number; maxBufferedBytes: number; recentBalls: number };
   declare readonly chat: { limit: number; windowMs: number };
 }
 
@@ -97,6 +106,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       modelFast: e.GROQ_MODEL_FAST,
       modelSmart: e.GROQ_MODEL_SMART,
       commentaryPerMin: e.LLM_COMMENTARY_PER_MIN,
+    },
+    ws: {
+      replayLimit: e.WS_REPLAY_LIMIT,
+      maxBufferedBytes: e.WS_MAX_BUFFERED_BYTES,
+      recentBalls: e.WS_RECENT_BALLS,
     },
     chat: { limit: e.CHAT_LIMIT, windowMs: e.CHAT_WINDOW_MS },
   }) as AppConfig;

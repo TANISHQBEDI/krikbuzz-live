@@ -507,8 +507,11 @@ export function checkGrounded(text: string, { facts, alsoAllowed = [], roster }:
 }
 ```
 
-The same guard checks commentary (plus event claims: no "SIX!" on a four, no "OUT!" without a wicket) and innings
-summaries.
+The same guard checks commentary and innings summaries. Commentary also checks *events* both ways: no "SIX!" on a four
+or "catch" on a six, and a six, four or wicket that happened must be called. (Added after a live free model wrote
+"…Gallagher took a sharp catch…" on a ball Gallagher hit for six: every number and name in it was real, so only an
+event check could catch it. That exact line is now a test.) Cached lines are re-checked on every hit, so tightening the
+guard retires lines cached under the old one.
 
 **In the code:** `domain/grounding.ts`, `domain/facts/fact-sheet.ts`, `domain/commentary/commentary-guard.ts`,
 `modules/ai/ask/ask.service.ts`, `modules/ai/summary/innings-summary.service.ts`. Tests: *never lets an invented number
@@ -517,6 +520,12 @@ fact sheet's cards are checked to add up to the score over 5 whole simulated mat
 
 **Trade-off.** Can over-refuse (the model derives a number we didn't precompute, or writes "one" vs "1"). Fix by
 precomputing more derived stats in the fact sheet, never by loosening the check.
+
+**Known limit (be honest about it in the walkthrough).** The check proves every number *exists* in the facts, not that
+it is attached to the right player or stat. Seen live with a small model: "Bhatia has hit 2 sixes" when he had 1 six
+and 2 fours; 2 is in the facts, so it passes. Mitigations used: precomputed leaders (the model copies, doesn't count),
+temperature 0, and the stronger model for Ask (it answered the same question correctly). Next step if needed: answer
+the common intents (top scorer, score, required rate…) straight from the fact sheet without the model.
 
 ---
 

@@ -11,6 +11,6 @@ export class PrismaCommentaryCacheStore implements CommentaryCacheStore {
   }
 
   async set(key: string, text: string): Promise<void> {
-    await this.prisma.commentaryCache.upsert({ where: { key }, create: { key, text }, update: {} });
+    await this.prisma.commentaryCache.upsert({ where: { key }, create: { key, text }, update: { text } });
   }
 }

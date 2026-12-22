@@ -326,8 +326,9 @@ If the LLM is down, the blocklist still runs and the message is allowed (fail-op
 
 ## 9. LLM budget (why commentary isn't "just call the LLM per ball")
 
-Free LLM tiers are small: e.g. Groq's is roughly **30 requests/min and ~1,000 requests/day per model**, and other providers' free
-tiers are similar or smaller (check the provider's limits page; they change). The design must work within any of them.
+Free LLM tiers are small: OpenRouter's `:free` models allow **20 requests/min and 50/day** (1,000/day once $10 of credits
+have been bought); Groq's is roughly 30/min and ~1,000/day per model (check the provider's limits page; they change).
+The design must work within any of them.
 The simulator produces 1 ball / 2.5 s = **~34,500 balls/day**. So one LLM call per ball would hit the daily cap within the first hour.
 
 Design:
@@ -410,3 +411,4 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 12 | LLM provider is config, not code | One adapter for the OpenAI-compatible chat API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_*`) covers Groq, OpenRouter, Gemini, OpenAI, Ollama; no vendor SDK. |
 | 13 | No BullMQ | Commentary runs on an in-process queue in the Worker: a line is useless after `COMMENTARY_STALE_MS` (5 s), so persisting jobs across restarts buys nothing; on boot, balls without commentary get the template. |
 | 14 | Ask is fan/admin only, 5/min | Each question is an LLM call: auth + a per-user Redis limit (`ASK_LIMIT_PER_MIN`) protect the free tier. LLM down → `503 ai_unavailable`, never an unchecked answer. |
+| 15 | Free tier = OpenRouter, 50 requests/day | Without $10 of credits OpenRouter allows 20/min and 50/day on `:free` models. Commentary is capped (`LLM_COMMENTARY_PER_DAY`, e.g. 15) so moderation, Ask and summaries keep working; templates + cache cover the rest. Reasoning models are run with reasoning off via `LLM_EXTRA_BODY` (else they spend `max_tokens` thinking and return nothing). Models chosen by live probing: fast `nvidia/nemotron-3.5-lightning:free`, smart `nvidia/nemotron-3.5-super-vl:free`. |

@@ -30,14 +30,18 @@ import { InningsSummaryService } from './summary/innings-summary.service.js';
       useFactory: (llm: LlmClient, config: AppConfig, cache: PrismaCommentaryCacheStore): Commentator => {
         // No provider configured: templates directly (no pointless calls, no warning per ball).
         if (config.llm.provider === 'fake') return new TemplateCommentator();
-        const perMin = config.llm.commentaryPerMin;
+        const { commentaryPerMin: perMin, commentaryPerDay: perDay } = config.llm;
         return new CachingCommentator(
           cache,
           new GuardedCommentator(
-            new BudgetedCommentator(new TokenBucket(perMin, perMin), new LlmCommentator(llm)),
+            new BudgetedCommentator(
+              new TokenBucket(perMin, perMin, Date.now, perDay),
+              new LlmCommentator(llm),
+            ),
             new TemplateCommentator(),
             ROSTER,
           ),
+          ROSTER,
         );
       },
     },

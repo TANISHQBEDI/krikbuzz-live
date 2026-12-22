@@ -31,6 +31,11 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, LLM_PROVIDER: 'openai-compatible' })).toThrow(/LLM_BASE_URL/);
     expect(loadConfig({ ...base, LLM_BASE_URL: '', LLM_MODEL_FAST: '' }).llm.baseUrl).toBeUndefined(); // as in .env.example
     expect(() => loadConfig({ ...base, LLM_BASE_URL: 'not a url' })).toThrow(/LLM_BASE_URL/);
+    expect(loadConfig({ ...base, LLM_EXTRA_BODY: '{"reasoning":{"effort":"none"}}' }).llm.extraBody).toEqual({
+      reasoning: { effort: 'none' },
+    });
+    expect(() => loadConfig({ ...base, LLM_EXTRA_BODY: '[1]' })).toThrow(/LLM_EXTRA_BODY/);
+    expect(() => loadConfig({ ...base, LLM_EXTRA_BODY: '{bad' })).toThrow(/LLM_EXTRA_BODY/);
     const cfg = loadConfig({
       ...base,
       LLM_PROVIDER: 'openai-compatible',

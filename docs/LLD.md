@@ -59,6 +59,9 @@ All env vars are parsed once at boot with zod. A bad value crashes on startup in
 | `SIM_SCRIPT_COUNT` | `5` | simulator seeds |
 | `LLM_PROVIDER` | `fake` (`openai-compatible` for real calls) | llm |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`, `LLM_MODEL_SMART`, `LLM_JSON_MODE` | –, –, –, = fast, `true` | llm (fast: commentary/moderation, smart: ask/summary) |
+| `LLM_EXTRA_BODY` | – | JSON object merged into every request (provider-specific, e.g. `{"reasoning":{"effort":"none"}}` on OpenRouter) |
+| `LLM_COMMENTARY_PER_MIN`, `LLM_COMMENTARY_PER_DAY` | `20`, `0` (no cap) | commentary token bucket + daily cap (UTC day, Worker memory) |
+| `COMMENTARY_STALE_MS`, `ASK_LIMIT_PER_MIN` | `5000`, `5` | commentary staleness, Ask rate limit |
 | `LLM_COMMENTARY_PER_MIN` | `20` | commentary budget |
 | `CHAT_LIMIT`, `CHAT_WINDOW_MS` | `5`, `10000` | chat |
 | `WEB_ORIGIN` | – | CORS |
@@ -563,17 +566,18 @@ for JSON tasks unless `LLM_JSON_MODE=false`, converts 429 into `LlmRateLimitedEr
 interface Commentator { comment(facts: BallFacts, opts: { timeoutMs: number }): Promise<{ text; source: 'cache'|'llm'|'template' }> }
 
 // ai-worker.module.ts (composition root). LLM_PROVIDER=fake → TemplateCommentator alone.
-new CachingCommentator(cacheStore,                                   // A10: hit → no LLM call, no token spent
+new CachingCommentator(cacheStore,                                   // A10: hit (re-checked by the guard) → no LLM call
   new GuardedCommentator(                                            // A12: error or failed check → template
-    new BudgetedCommentator(new TokenBucket(perMin, perMin),         // A11: no token → error; 429 → pause 60 s
+    new BudgetedCommentator(new TokenBucket(perMin, perMin, now, perDay), // A11: no token / daily cap → error; 429 → pause 60 s
       new LlmCommentator(llm)),                                      // prompt = this ball's facts JSON only (M6a)
     new TemplateCommentator(), ROSTER))
 ```
 
 - `BallFacts` (`domain/commentary/ball-facts.ts`): ball "3.4", innings, batting team, bowler, batter, non-striker, runs
   off bat, extras + type, wicket, score/overs after, target. Cache key = sha256 of the facts JSON.
-- Guard (`commentary-guard.ts`): one line, ≤ 160 chars; numbers and players ⊆ facts; no event claims that didn't happen
-  (SIX/FOUR/boundary/OUT/wicket words vs the ball).
+- Guard (`commentary-guard.ts`): one line, ≤ 160 chars; numbers and players ⊆ facts; events checked both ways: no
+  claim that didn't happen (SIX/FOUR/boundary/OUT/catch/wicket words vs the ball) and a six, four or wicket must be
+  called.
 - `CommentaryService` (Worker) observes `ball.appended`: queue, concurrency 2. Per job: time left = 5 s − ball age;
   < 0.8 s → template; else LLM with timeout min(left − 0.3 s, 4 s). Save with `UPDATE balls SET commentary WHERE id = ?
   AND commentary IS NULL` (first line wins) → publish `{ type: 'commentary', ballSeq, text }`.

@@ -40,6 +40,7 @@ describe('OpenAiCompatibleLlmClient', () => {
       modelSmart: 'smart-model',
       jsonMode: true,
       commentaryPerMin: 20,
+      commentaryPerDay: 0,
       commentaryStaleMs: 5000,
       askLimitPerMin: 5,
       ...over,
@@ -90,6 +91,23 @@ describe('OpenAiCompatibleLlmClient', () => {
     await expect(client({ baseUrl: 'http://localhost:1/v1' }).complete(req)).rejects.toBeInstanceOf(
       LlmUnavailableError,
     );
+  });
+
+  it('merges provider-specific extra fields, without letting them override ours', async () => {
+    handler = reply(200, { choices: [{ message: { content: 'ok' } }] });
+    await client({
+      extraBody: { reasoning: { effort: 'none' }, model: 'sneaky', provider: { sort: 'latency' } },
+    }).complete(req);
+    expect(seen[0]!.body).toMatchObject({
+      reasoning: { effort: 'none' },
+      provider: { sort: 'latency' },
+      model: 'smart-model',
+    });
+  });
+
+  it('an empty answer (e.g. a reasoning model that ran out of tokens) is "unavailable"', async () => {
+    handler = reply(200, { choices: [{ message: { content: null }, finish_reason: 'length' }] });
+    await expect(client().complete(req)).rejects.toThrow('no answer within max_tokens');
   });
 
   it('gives up after timeoutMs', async () => {

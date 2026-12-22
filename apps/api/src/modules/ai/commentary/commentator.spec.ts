@@ -48,6 +48,7 @@ function stack(llm: FakeLlmClient, bucket = new TokenBucket(10, 10), cache = new
       new TemplateCommentator(),
       ROSTER,
     ),
+    ROSTER,
   );
 }
 
@@ -78,6 +79,15 @@ describe('commentary decorator chain', () => {
       source: 'template',
     });
     expect(cache.map.size).toBe(0);
+  });
+
+  it('a cached line that fails the current guard is not reused (and is replaced)', async () => {
+    const cache = new MemoryCache();
+    const { factsKey } = await import('../../../domain/commentary/ball-facts.js');
+    cache.map.set(factsKey(four), 'Kulkarni took a sharp catch!'); // cached under an older, looser guard
+    const llm = new FakeLlmClient({ commentary: () => 'Kulkarni pulls Hartley for FOUR!' });
+    expect(await stack(llm, undefined, cache).comment(four, opts)).toMatchObject({ source: 'llm' });
+    expect(cache.map.get(factsKey(four))).toBe('Kulkarni pulls Hartley for FOUR!');
   });
 
   it('LLM down → template', async () => {

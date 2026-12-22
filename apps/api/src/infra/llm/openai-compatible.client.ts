@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config/app-config.js';
 import { type LlmClient, LlmRateLimitedError, type LlmRequest, LlmUnavailableError } from './llm-client.js';
 
 interface ChatCompletion {
-  choices?: Array<{ message?: { content?: string | null } }>;
+  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
 }
 
 /**
@@ -31,6 +31,7 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
           ...(this.cfg.apiKey ? { authorization: `Bearer ${this.cfg.apiKey}` } : {}),
         },
         body: JSON.stringify({
+          ...this.cfg.extraBody, // provider-specific options first: our fields below always win
           model,
           messages: [
             { role: 'system', content: req.system },
@@ -58,8 +59,15 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
       return this.fail(req, `HTTP ${res.status}`);
     }
     const body = (await res.json().catch(() => null)) as ChatCompletion | null;
-    const content = body?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') return this.fail(req, 'unexpected response shape');
+    const choice = body?.choices?.[0];
+    const content = choice?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) {
+      // Typical of reasoning models: the whole max_tokens went on hidden "thinking" (see LLM_EXTRA_BODY).
+      return this.fail(
+        req,
+        choice?.finish_reason === 'length' ? 'no answer within max_tokens' : 'empty response',
+      );
+    }
     return content.trim();
   }
 

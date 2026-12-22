@@ -31,11 +31,30 @@ const EnvSchema = z.object({
   LLM_API_KEY: optionalString,
   LLM_MODEL_FAST: optionalString,
   LLM_MODEL_SMART: optionalString,
+  // Provider-specific request options, merged into every call as JSON, e.g. {"reasoning":{"effort":"none"}} on
+  // OpenRouter to stop reasoning models spending the whole token budget thinking.
+  LLM_EXTRA_BODY: optionalString.pipe(
+    z
+      .string()
+      .transform((v, ctx) => {
+        try {
+          const parsed: unknown = JSON.parse(v);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+            return parsed as Record<string, unknown>;
+        } catch {
+          // reported below
+        }
+        ctx.addIssue({ code: 'custom', message: 'must be a JSON object' });
+        return z.NEVER;
+      })
+      .optional(),
+  ),
   LLM_JSON_MODE: z
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
   LLM_COMMENTARY_PER_MIN: z.coerce.number().int().min(0).default(20),
+  LLM_COMMENTARY_PER_DAY: z.coerce.number().int().min(0).default(0), // 0 = no daily cap
   COMMENTARY_STALE_MS: z.coerce.number().int().min(1000).max(60_000).default(5000),
   ASK_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(5),
 
@@ -72,7 +91,11 @@ export abstract class AppConfig {
     modelSmart?: string;
     /** Send response_format=json_object for JSON tasks (turn off for providers that reject it). */
     jsonMode: boolean;
+    /** Extra provider-specific fields merged into every request body. */
+    extraBody?: Record<string, unknown>;
     commentaryPerMin: number;
+    /** 0 = no daily cap. */
+    commentaryPerDay: number;
     /** A ball whose commentary would arrive later than this uses the template (late commentary is useless). */
     commentaryStaleMs: number;
     askLimitPerMin: number;
@@ -124,9 +147,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       modelFast: e.LLM_MODEL_FAST,
       modelSmart: e.LLM_MODEL_SMART ?? e.LLM_MODEL_FAST, // one model is enough
       commentaryPerMin: e.LLM_COMMENTARY_PER_MIN,
+      commentaryPerDay: e.LLM_COMMENTARY_PER_DAY,
       commentaryStaleMs: e.COMMENTARY_STALE_MS,
       askLimitPerMin: e.ASK_LIMIT_PER_MIN,
       jsonMode: e.LLM_JSON_MODE,
+      extraBody: e.LLM_EXTRA_BODY,
     },
     ws: {
       replayLimit: e.WS_REPLAY_LIMIT,

@@ -58,11 +58,19 @@ describe('checkCommentary (LLM output guard)', () => {
     ['an invented player (a fielder not in the facts)', 'FOUR! Whitmore misfields at cover.', four],
     ['a six that was a four', 'SIX! Kulkarni sends it into the stands', four],
     ['a wicket on a dot ball', 'OUT! Kulkarni is caught behind', base],
-    ['no wicket call on a wicket', 'Kulkarni edges and walks back.', variants[7]!],
+    ['no wicket call on a wicket', 'Kulkarni edges it towards slip.', variants[7]!],
     ['a boundary on a single', 'Kulkarni finds the boundary', variants[1]!],
     ['two lines', 'Dot ball.\nGreat bowling.', base],
     ['a written-out invented number', 'Kulkarni has hit seven fours today', four],
     ['an over-long line', `FOUR! ${'what a shot '.repeat(20)}`, four],
+    // real output seen live from a free model, on a ball that went for six:
+    [
+      'a catch on a six',
+      "Hartley's good-length ball skied high to mid-on, Kulkarni took a sharp catch as India slipped to 27 for 1.",
+      variants[3]!,
+    ],
+    ['a six that is not called', 'Kulkarni lofts it high over long-on.', variants[3]!],
+    ['a four that is not called', 'Kulkarni drives sweetly through cover.', four],
   ])('rejects %s', (_label, text, facts) => {
     expect(checkCommentary(text as string, facts as BallFacts, roster).ok).toBe(false);
   });

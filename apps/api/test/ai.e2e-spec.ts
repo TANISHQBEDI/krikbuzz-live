@@ -183,6 +183,7 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
       const commentator = new CachingCommentator(
         new PrismaCommentaryCacheStore(prisma),
         new GuardedCommentator(new LlmCommentator(llm), new TemplateCommentator(), ROSTER),
+        ROSTER,
       );
       const svc = new CommentaryService(prisma, app.get(EventPublisher), app.get(AppConfig), commentator);
       return { svc, llm };

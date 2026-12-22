@@ -101,19 +101,24 @@ export interface CommentaryCacheStore {
   set(key: string, text: string): Promise<void>;
 }
 
-/** Cache-aside (PATTERNS A10): only LLM lines are stored, so a template today can still become an LLM line later. */
+/**
+ * Cache-aside (PATTERNS A10): only LLM lines are stored, so a template today can still become an LLM line later.
+ * A hit is re-checked with the current guard before use: tightening the guard also retires lines cached under an
+ * older, looser version (cheap: no LLM call).
+ */
 export class CachingCommentator implements Commentator {
   constructor(
     private readonly store: CommentaryCacheStore,
     private readonly inner: Commentator,
+    private readonly roster: readonly string[],
   ) {}
 
   async comment(facts: BallFacts, opts: { timeoutMs: number }): Promise<Commentary> {
     const key = factsKey(facts);
     const hit = await this.store.get(key);
-    if (hit !== null) return { text: hit, source: 'cache' };
+    if (hit !== null && checkCommentary(hit, facts, this.roster).ok) return { text: hit, source: 'cache' };
     const out = await this.inner.comment(facts, opts);
-    if (out.source === 'llm') await this.store.set(key, out.text);
+    if (out.source === 'llm') await this.store.set(key, out.text); // replaces a retired line
     return out;
   }
 }

@@ -1,0 +1,32 @@
+{
+  "name": "krikbuzz-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-time cricket match centre: live ball-by-ball feed, predictions, fan chat and AI commentary.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "postinstall": "npm run build -w @krikbuzz/shared",
+    "dev:deps": "docker compose up -d postgres redis",
+    "dev:api": "npm run start:dev -w @krikbuzz/api",
+    "dev:worker": "npm run start:worker:dev -w @krikbuzz/api",
+    "dev:web": "npm run dev -w @krikbuzz/web",
+    "db:migrate": "npm run db:migrate -w @krikbuzz/api",
+    "db:seed": "npm run db:seed -w @krikbuzz/api",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w @krikbuzz/api",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2"
+  }
+}

@@ -1,0 +1,170 @@
+// Krikbuzz Live data model. Design notes: docs/LLD.md §3.
+// Tables and columns are snake_case (@@map/@map) so raw SQL reads naturally.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  fan
+  admin
+}
+
+enum MatchStatus {
+  live
+  paused
+  completed
+}
+
+enum ExtraType {
+  wide
+  noball
+  bye
+  legbye
+}
+
+enum Bucket {
+  B0_5     @map("0-5")
+  B6_10    @map("6-10")
+  B11_PLUS @map("11+")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique // stored lower-cased
+  name         String
+  passwordHash String   @map("password_hash")
+  role         Role     @default(fan)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@map("users")
+}
+
+model Match {
+  id              String      @id // e.g. "demo"
+  name            String
+  teamA           String      @map("team_a")
+  teamB           String      @map("team_b")
+  oversPerInnings Int         @map("overs_per_innings")
+  cycle           Int         @default(1) // increments every time the demo match loops
+  innings         Int         @default(1)
+  status          MatchStatus @default(live)
+  lastSeq         Int         @default(0) @map("last_seq") // allocated with UPDATE ... RETURNING
+  createdAt       DateTime    @default(now()) @map("created_at")
+
+  balls        Ball[]
+  predictions  Prediction[]
+  overResults  OverResult[]
+  chatMessages ChatMessage[]
+  summaries    InningsSummary[]
+
+  @@map("matches")
+}
+
+model Ball {
+  id          Int        @id @default(autoincrement())
+  matchId     String     @map("match_id")
+  seq         Int
+  cycle       Int
+  innings     Int
+  over        Int // 0-based
+  ballInOver  Int        @map("ball_in_over") // 1..6
+  battingTeam String     @map("batting_team")
+  batter      String
+  nonStriker  String     @map("non_striker")
+  bowler      String
+  runsBat     Int        @map("runs_bat")
+  extras      Int
+  extraType   ExtraType? @map("extra_type")
+  wicketKind  String?    @map("wicket_kind")
+  playerOut   String?    @map("player_out")
+  scoreAfter  Json       @map("score_after") // ScoreSnapshot after this ball
+  commentary  String?
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq]) // ordering guarantee
+  @@index([matchId, cycle, innings, over]) // over lock check, fact sheet
+  @@map("balls")
+}
+
+model Prediction {
+  id        Int      @id @default(autoincrement())
+  userId    String   @map("user_id") @db.Uuid
+  matchId   String   @map("match_id")
+  cycle     Int
+  innings   Int
+  over      Int
+  bucket    Bucket
+  points    Int? // null until the over is scored
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, cycle, innings, over]) // one prediction per fan per over
+  @@index([matchId, cycle, innings, over])
+  @@map("predictions")
+}
+
+model OverResult {
+  matchId  String   @map("match_id")
+  cycle    Int
+  innings  Int
+  over     Int
+  runs     Int
+  bucket   Bucket
+  scoredAt DateTime @default(now()) @map("scored_at")
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@id([matchId, cycle, innings, over]) // an over is scored exactly once
+  @@map("over_results")
+}
+
+model ChatMessage {
+  id        Int      @id @default(autoincrement())
+  matchId   String   @map("match_id")
+  userId    String   @map("user_id") @db.Uuid
+  text      String   @db.VarChar(280)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, id])
+  @@map("chat_messages")
+}
+
+model CommentaryCache {
+  key       String   @id // sha256 of the ball facts
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("commentary_cache")
+}
+
+model InningsSummary {
+  matchId    String   @map("match_id")
+  cycle      Int
+  innings    Int
+  summary    String
+  highlights Json // string[3]
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@id([matchId, cycle, innings])
+  @@map("innings_summaries")
+}

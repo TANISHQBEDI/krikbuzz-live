@@ -1,0 +1,80 @@
+# Krikbuzz Live
+
+A real-time cricket match centre: a live ball-by-ball scoreboard, over predictions with a leaderboard, moderated fan
+chat, AI commentary and "Ask the match". The demo match `demo` is always live, driven by a built-in ball simulator.
+
+> Status: **project skeleton**. Health endpoint, config, database schema and CI are in place; features land module
+> by module (see [Roadmap](#roadmap)).
+
+## Design docs
+
+| Doc | What's in it |
+|---|---|
+| [docs/HLD.md](docs/HLD.md) | Architecture, data model, API + WebSocket contract, key flows, scaling to 100k fans, decisions log |
+| [docs/LLD.md](docs/LLD.md) | Modules, classes, schema, algorithms (seq allocation, replay, prediction lock, scoring) |
+| [docs/PATTERNS.md](docs/PATTERNS.md) | Every design pattern used: the problem, why, code, trade-off |
+
+## Stack
+
+TypeScript everywhere · **NestJS 12** API + Worker · **`ws`** WebSockets · **PostgreSQL 16 + Prisma 7** ·
+**Redis 7** (pub/sub, rate limits, BullMQ) · **Next.js 16** + Tailwind · **Groq** LLM · **Vitest** + Supertest ·
+Docker Compose + Caddy on Oracle Cloud.
+
+```
+apps/api        NestJS: src/main.ts (API, run x2) and src/worker.ts (Worker, run x1)
+apps/web        Next.js App Router
+packages/shared WebSocket + REST contract types shared by api and web
+docs/           HLD, LLD, patterns
+```
+
+## Run locally
+
+Prerequisites: Node 24 (`nvm use`), Docker.
+
+```bash
+cp .env.example .env          # then set JWT_SECRET and ADMIN_* (LLM_PROVIDER=fake works without a Groq key)
+npm install                   # also builds packages/shared and generates the Prisma client
+npm run dev:deps              # Postgres + Redis in Docker
+npm run db:migrate            # create tables
+npm run db:seed               # create the "demo" match
+
+npm run dev:api               # http://localhost:3001/api/health → {"status":"ok"}
+npm run dev:worker            # simulator + background jobs
+npm run dev:web               # http://localhost:3000
+```
+
+## Quality checks
+
+```bash
+npm run lint          # oxlint (api), eslint (web)
+npm run typecheck
+npm test              # unit tests (Vitest)
+npm run test:e2e      # contract tests against the HTTP API
+npm run format:check
+```
+
+CI (`.github/workflows/ci.yml`) runs all of the above against real Postgres and Redis on every push and PR.
+
+## Configuration
+
+All settings are environment variables, validated at startup (see `.env.example` and
+`apps/api/src/config/app-config.ts`). Notable ones:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OVERS_PER_INNINGS` | `5` | Length of the demo match |
+| `BALL_INTERVAL_MS` | `2500` | Time between balls (max 3000) |
+| `LLM_PROVIDER` | `fake` | `groq` for real AI, `fake` for canned answers |
+| `CHAT_LIMIT` / `CHAT_WINDOW_MS` | `5` / `10000` | Chat rate limit |
+
+## Roadmap
+
+- [x] Skeleton: monorepo, config, Prisma schema + migration, health, error format, CI
+- [ ] Auth + roles (M1)
+- [ ] Simulator + feed + scoreboard (M2)
+- [ ] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
+- [ ] Predictions + leaderboard (M4)
+- [ ] Chat + rate limit + moderation (M5)
+- [ ] AI commentary, Ask the match, innings summary (M6, G2)
+- [ ] Web UI (M7) + PWA
+- [ ] Deployment (Oracle Cloud) + load test

@@ -98,6 +98,20 @@ describe('Simulator (Worker integration)', () => {
     await waitFor(() => seen.length >= before + 3, 3_000);
   });
 
+  it('scores each over automatically when it ends (OverScorer observes ball.appended)', async () => {
+    const prisma = worker.get(PrismaService);
+    const startedAt = new Date();
+    const result = await waitFor(
+      () => prisma.overResult.findFirst({ where: { matchId: DEMO_MATCH_ID, scoredAt: { gte: startedAt } } }),
+      10_000,
+      100,
+    );
+    const balls = await prisma.ball.findMany({
+      where: { matchId: DEMO_MATCH_ID, cycle: result.cycle, innings: result.innings, over: result.over },
+    });
+    expect(result.runs).toBe(balls.reduce((s, b) => s + b.runsBat + b.extras, 0));
+  });
+
   async function startPrismaOnly(): Promise<PrismaService> {
     const moduleRef = await Test.createTestingModule({ imports: [WorkerModule] })
       .overrideProvider(SimulatorService)

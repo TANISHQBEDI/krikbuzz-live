@@ -67,3 +67,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Smoke test the built API + Worker
+        run: |
+          npm run db:deploy -w @krikbuzz/api
+          npm run smoke -w @krikbuzz/api

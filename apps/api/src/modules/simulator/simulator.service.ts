@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Redis } from 'ioredis';
 import { MatchEngine, type EngineConfig } from '../../domain/simulator/match-engine.js';
 import { DEMO_TEAMS } from '../../domain/simulator/squads.js';
@@ -13,6 +14,7 @@ import { toBallMessage } from '../feed/ball.mapper.js';
 import { BallRepository } from '../feed/ball.repository.js';
 import { FeedWriter } from './feed-writer.js';
 import { type SimCommand, SimCommandSchema } from './sim-command.js';
+import { BALL_APPENDED } from './simulator.events.js';
 
 export const DEMO_MATCH_ID = 'demo';
 const PAUSE_AUTO_RESUME_MS = 60_000;
@@ -42,6 +44,7 @@ export class SimulatorService implements OnApplicationBootstrap, OnModuleDestroy
     private readonly balls: BallRepository,
     private readonly writer: FeedWriter,
     private readonly publisher: EventPublisher,
+    private readonly events: EventEmitter2,
   ) {
     this.engineCfg = {
       oversPerInnings: config.sim.oversPerInnings,
@@ -87,6 +90,8 @@ export class SimulatorService implements OnApplicationBootstrap, OnModuleDestroy
       const draft = this.engine.next();
       const row = await this.writer.append(DEMO_MATCH_ID, draft);
       await this.publisher.publish(DEMO_MATCH_ID, toBallMessage(row)); // critical path, before any side effect
+      // Side effects (over scoring, commentary, ...) are observers: they never delay the next ball (PATTERNS B8).
+      this.events.emit(BALL_APPENDED, row);
       return row;
     } catch (err) {
       // The engine advanced but the ball may not be stored: rebuild from the database so they agree again.

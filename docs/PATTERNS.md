@@ -333,6 +333,8 @@ try {
 Over scoring uses the same idea: `over_results` has a primary key on `(match_id, cycle, innings, over)`, so a second
 scoring attempt fails and points are never added twice.
 
+**In the code:** `modules/predictions/predictions.service.ts → place()` (unique index → 409 `already_predicted`) and `over-scorer.ts → score()` (`over_results` primary key → run-once). Tests: *10 simultaneous identical requests → exactly one 201, nine 409*; *scoring the same over twice changes nothing*. The scorer also re-scores, on Worker boot, any over that ended while it was down: safe only because scoring is idempotent.
+
 **Trade-off.** Relies on the DB and uses exceptions for a normal path. Correctness is worth it.
 
 ---
@@ -865,6 +867,8 @@ onBall(ball: StoredBall) {
   void this.queue.add('ball', { matchId: ball.matchId, seq: ball.seq });
 }
 ```
+
+**In the code:** `simulator.service.ts` emits `ball.appended` (`simulator.events.ts`) right after the awaited publish; `modules/predictions/over-scorer.ts` listens with `@OnEvent`. Commentary and innings summaries will be added as more listeners, with no change to the simulator.
 
 **Trade-off.** Control flow is implicit (you can't see all effects in the simulator). That's why publishing to fans,
 the one thing that must happen first, is called explicitly instead of being a listener.

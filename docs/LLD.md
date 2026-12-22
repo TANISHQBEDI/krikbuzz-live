@@ -435,9 +435,9 @@ the other instance and replay.
 
 | Class | Responsibility |
 |---|---|
-| `PredictionsController` | `POST /api/matches/:id/predictions` (auth), `GET /api/matches/:id/leaderboard`, `GET /api/matches/:id/predictions/me` |
+| `PredictionsController` | `POST /api/matches/:id/predictions` (auth), `GET /api/matches/:id/leaderboard` (public), `GET /api/matches/:id/predictions/me` (auth) |
 | `PredictionsService` | validation + lock check + insert |
-| `OverScorer` | Worker: score one over idempotently |
+| `OverScorer` | Worker: score one over idempotently; catch up missed overs on boot |
 | `LeaderboardService` | top N + caller's rank |
 
 ### 8.1 Request schema
@@ -453,28 +453,33 @@ export const CreatePredictionSchema = z.strictObject({
 ### 8.2 Place a prediction (one transaction)
 
 ```
-1. SELECT cycle, innings, status FROM matches WHERE id = $id FOR SHARE   -- serializes with the simulator's seq UPDATE
-2. reject 409 over_locked if:
-     dto.innings < match.innings
-     OR (dto.innings == match.innings AND EXISTS ball(match, cycle, innings, over))
-     OR dto.over >= OVERS_PER_INNINGS
-3. INSERT prediction (cycle = match.cycle)  → unique violation → 409 already_predicted   [A8]
-4. 201 { id, innings, over, bucket, cycle }
+1. SELECT cycle, innings, overs_per_innings FROM matches WHERE id = $id FOR SHARE
+      -- conflicts with the Worker's UPDATE matches SET last_seq = ... (taken for every ball):
+      -- "prediction accepted" and "first ball of the over stored" can never interleave
+2. over >= overs_per_innings → 400 validation_failed
+3. if the last ball completed the match, predictions belong to the NEXT loop: cycle + 1, current innings 1
+4. 409 over_locked if dto.innings < current innings, or any delivery (wides included) of (cycle, innings, over) exists
+5. INSERT prediction  → unique violation → 409 already_predicted                         [A8]
+6. 201 { id, matchId, cycle, innings, over, bucket, points: null, createdAt }
 ```
 
 Predictions for innings 2 are allowed during innings 1. Fans may predict several future overs (one each).
+`GET /api/matches/:id/predictions/me` returns the fan's predictions, total points and rank.
 
 ### 8.3 Score an over (Worker, one transaction)
 
+Trigger: `OverScorer` observes `ball.appended` and acts when `overCompleted || inningsCompleted` [B8].
+
 ```
 1. runs  = SUM(runs_bat + extras) of balls in (match, cycle, innings, over)
-2. INSERT over_results (... , runs, bucketFor(runs))    -- PK conflict → already scored → stop   [A8]
-3. UPDATE predictions SET points = CASE bucket WHEN actual THEN 10 WHEN adjacent THEN 3 ELSE 0 END
-   WHERE (match, cycle, innings, over)
+2. INSERT over_results (..., runs, bucketFor(runs))   -- PK conflict → already scored → stop      [A8]
+3. for each bucket b: UPDATE predictions SET points = pointsFor(b, actual) WHERE over = ... AND bucket = b
+   (pointsFor lives in domain/buckets.ts: one definition of the rule, unit-tested)
 4. after commit: publish over_result + leaderboard (top 10)
 ```
 
-Overs that end early (all out / target chased mid-over) are scored with the runs so far.
+Overs that end early (all out / target chased mid-over) are scored with the runs so far. On Worker boot, any
+completed over without an `over_results` row (a crash between storing the ball and scoring) is scored then.
 
 ### 8.4 Leaderboard
 

@@ -51,6 +51,7 @@ npm run typecheck
 npm test              # unit tests (Vitest)
 npm run test:e2e      # contract tests against the HTTP API
 npm run format:check
+npm run smoke -w @krikbuzz/api   # boots the BUILT api + worker and checks they serve
 ```
 
 WebSocket load test (what the graders run: N fans, every ball, in order, < 1 s), against local or deployed servers:
@@ -82,7 +83,7 @@ All settings are environment variables, validated at startup (see `.env.example`
 - [x] Auth + roles (M1)
 - [x] Simulator + feed + scoreboard (M2)
 - [x] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
-- [ ] Predictions + leaderboard (M4)
+- [x] Predictions + leaderboard (M4)
 - [ ] Chat + rate limit + moderation (M5)
 - [ ] AI commentary, Ask the match, innings summary (M6, G2)
 - [ ] Web UI (M7) + PWA

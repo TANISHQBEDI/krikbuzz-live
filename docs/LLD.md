@@ -416,14 +416,14 @@ the other instance and replay.
 | `OverScorer` | Worker: score one over idempotently |
 | `LeaderboardService` | top N + caller's rank |
 
-### 8.1 DTO
+### 8.1 Request schema
 
 ```ts
-export class CreatePredictionDto {
-  @IsInt() @Min(1) @Max(2) innings!: number;
-  @IsInt() @Min(0) over!: number;                // upper bound checked against OVERS_PER_INNINGS in the service
-  @IsIn(['0-5', '6-10', '11+']) bucket!: Bucket;
-}
+export const CreatePredictionSchema = z.strictObject({
+  innings: z.number().int().min(1).max(2),
+  over: z.number().int().min(0),               // upper bound checked against OVERS_PER_INNINGS in the service
+  bucket: z.enum(['0-5', '6-10', '11+']),
+});
 ```
 
 ### 8.2 Place a prediction (one transaction)
@@ -575,15 +575,15 @@ over) → store `innings_summaries` → publish `innings_summary`.
 | Class | Responsibility |
 |---|---|
 | `AuthController` | `POST /api/auth/signup` (201), `POST /api/auth/login` (200) |
-| `AuthService` | lower-case email, `bcrypt.hash(pw, 10)`, unique violation → 409; login compares against a dummy hash when the user doesn't exist (same timing → no user enumeration) |
+| `AuthService` | lower-case email, `PasswordHasher` (scrypt) hash, unique violation → 409; login compares against a dummy hash when the user doesn't exist (same timing → no user enumeration) |
 | `TokenService` | `jwt.signAsync({ sub, role, name })`, verify |
 | `JwtAuthGuard` | reads `Authorization: Bearer`, verifies, sets `req.user`; 401 otherwise |
 | `RolesGuard` + `@Roles()` | compares `req.user.role` with route metadata; 403 otherwise |
 | `@CurrentUser()` | param decorator returning `req.user` |
 | `AdminSeeder` | on boot (API), upserts the admin from env |
 
-Signup DTO: `email` valid, `password` 8–72 chars (bcrypt's limit), `name` 1–40 chars. Global
-`ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })` means a `role` field in the body is rejected outright.
+Signup schema (zod `strictObject`): `email` valid (trimmed, lower-cased), `password` 8–128 chars, `name` 1–40 chars.
+Unknown fields such as `role` are rejected with 400. `@Auth()` / `@Auth('admin')` bundles both guards on a route.
 
 Response: `{ token, user: { id, email, name, role } }`.
 
@@ -656,6 +656,6 @@ user HTML (chat is text only) and set a strict CSP.
 | `domain/` (Vitest) | scoreboard with wides/no-balls/byes; overs text `0.6` never appears; `bucketFor` edges (5, 6, 10, 11); `pointsFor` matrix; `isGrounded`; rng determinism |
 | Simulator (Vitest) | strike rotation, bowler change, innings end on overs/wickets/target, cycle reset; rebuild-from-balls produces the same next ball |
 | Services (Vitest + fakes) | commentary decorator chain (cache hit, over budget, LLM error, guard rejects); moderation chain order |
-| Contract (Supertest + `ws`, Testcontainers) | all HLD §7 routes and codes; fan → 403 on simulate; duplicate prediction 409; locked over 409; 6th chat 429; abusive 422; WS: connect with `since`, receive missed balls in order, then live, no duplicates |
+| Contract (Supertest + `ws`, real Postgres + Redis) | all HLD §7 routes and codes; fan → 403 on simulate; duplicate prediction 409; locked over 409; 6th chat 429; abusive 422; WS: connect with `since`, receive missed balls in order, then live, no duplicates |
 | Load (script) | 50 / 500 `ws` clients; every client gets every seq once, in order, within 1 s |
 | Web | reducer unit tests; Playwright smoke (open match, see a ball, place a prediction) |

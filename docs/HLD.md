@@ -37,14 +37,14 @@ Postgres/MongoDB, ws/Socket.IO, Redis). We pick the most in-demand combination: 
 | Language | **TypeScript** (Node.js 24 LTS) on server and client | One language; message types shared between API and web. |
 | API | **NestJS 12** (Express adapter, ESM) | Modules, dependency injection, guards, pipes: gives the modular monolith real boundaries. |
 | WS hub | **`ws`** library on the same HTTP server, path `/ws` | **Not Socket.IO**: its Engine.IO protocol (handshake, `42[...]` frames) would fail the contract's plain-WebSocket test. |
-| Validation | `class-validator` + `class-transformer` DTOs, global `ValidationPipe` | Bad input → `400` before reaching services. |
+| Validation | **zod** schemas via Nest 12's built-in `StandardSchemaValidationPipe` (`@Body({ schema })`) | Bad input → `400` before reaching services; one validation library for env and requests. |
 | DB | **PostgreSQL 16 + Prisma 7** (driver adapter `@prisma/adapter-pg`) | Typed client + migrations; raw SQL (`$queryRaw`) for the seq allocation. |
 | Pub/sub, rate limit | **Redis 7 + `ioredis`** | Separate connections for publish and subscribe (a subscribed connection can't run other commands). |
 | Background jobs | **BullMQ** (Redis-backed queues) in the Worker process | Jobs survive a Worker restart; retries and concurrency control built in. |
-| Auth | `@nestjs/jwt` (HS256) + `bcrypt` (async), `JwtAuthGuard` + `RolesGuard` + `@Roles('admin')` | Role from DB, never from the request body. |
+| Auth | `@nestjs/jwt` (HS256) + **scrypt** (Node built-in), `JwtAuthGuard` + `RolesGuard` behind one `@Auth('admin')` decorator | Role from DB, never from the request body. |
 | LLM | **Groq** via `groq-sdk`, behind an `LlmClient` interface | Gemini free key as optional 2nd provider. |
 | Web | **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4**, PWA via Serwist | Live widgets are client components; scorecard shell can be cached offline. |
-| Tests | **Vitest** (unit), **Supertest** + `ws` client (contract), **Testcontainers** (real Postgres/Redis) | Vitest is NestJS 12's default. |
+| Tests | **Vitest** (unit), **Supertest** + `ws` client (contract) against real Postgres/Redis | Vitest is NestJS 12's default. |
 | Monorepo | npm workspaces: `apps/api`, `apps/web`, `packages/shared` | |
 | Quality | oxlint (api), ESLint (web), Prettier, GitHub Actions CI (format, lint, typecheck, test, build) | |
 | Hosting | **Oracle Cloud Always Free** VM + Docker Compose + Caddy (auto HTTPS) | Only $0 option that never sleeps (§11). |
@@ -68,7 +68,7 @@ Next.js 16, Prisma 7.10 (8.x is still a release candidate), ioredis 6, BullMQ 6,
 
 ### 3.2 Stack-specific rules (things Node makes easy to get wrong)
 
-1. **Never block the event loop.** One thread serves every socket. Use async `bcrypt.hash`, no sync file/crypto calls,
+1. **Never block the event loop.** One thread serves every socket. Hash passwords with async `crypto.scrypt` (runs on the libuv thread pool), no sync file/crypto calls,
    no big loops in request handlers. A 200 ms block = a 200 ms delay for every fan on that instance.
 2. **`JSON.stringify` once per ball**, then send the same string to every socket.
 3. **Backpressure via `ws.bufferedAmount`.** If a socket has more than ~1 MB queued, terminate it; the client reconnects
@@ -155,7 +155,7 @@ krikbuzz-live/
           auth/  feed/  realtime/  simulator/  predictions/  chat/  ai/
         infra/                prisma.service.ts, redis.module.ts, llm/
       prisma/schema.prisma    data model + migrations
-      test/                   contract tests (Supertest + ws, Testcontainers)
+      test/                   contract tests (Supertest + ws) against krikbuzz_test
     web/                      Next.js App Router + Tailwind
   packages/
     shared/                   message + DTO types used by api and web (BallMessage, ScoreSnapshot, …)
@@ -335,8 +335,8 @@ Design:
 
 ## 10. Security
 
-- Passwords: `bcrypt` (cost 10, async so it doesn't block the event loop); never logged. JWT HS256, 12 h expiry, secret from env.
-- Role from the DB, put into the token at login; signup can't set role (DTO whitelist strips unknown fields); admin
+- Passwords: `scrypt` (N=16384, r=8, p=1, 16-byte salt; Node built-in, async on the thread pool, no native module to build on Arm); constant-time compare; never logged. JWT HS256, 12 h expiry, secret from env.
+- Role from the DB, put into the token at login; signup can't set role (strict zod schema: an unknown `role` field → 400); admin
   seeded from `ADMIN_EMAIL`/`ADMIN_PASSWORD` env.
 - Authorization on the server: `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles('admin')` on `/simulate`; fans get `403`.
 - `helmet` for security headers.
@@ -365,7 +365,7 @@ pinger. Free web services **sleep**, which stops the simulator, so this is a bac
 
 - **Unit** (Vitest, `domain/`): scoreboard projection (wides/no-balls don't add legal balls), bucket + points, over-end
   detection, number guard, rate limiter math. The LLM is replaced by a `FakeLlmClient`.
-- **Contract** (Vitest + Supertest + `ws` client + Testcontainers): every route in §7, role enforcement, duplicate
+- **Contract** (Vitest + Supertest + `ws` client, against a dedicated `krikbuzz_test` database and Redis db 1 — Docker locally, service containers in CI): every route in §7, role enforcement, duplicate
   prediction → 409, locked over → 409, chat 6th message → 429, abusive → 422, WS replay order.
 - **Load**: a Node script opening 50 (and 500) `ws` clients, asserting every seq arrives once, in order, < 1 s after the ball's `ts`.
 - **Web**: React Testing Library for key components; Playwright smoke test (load, see a ball arrive).

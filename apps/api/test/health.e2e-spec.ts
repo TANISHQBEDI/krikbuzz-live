@@ -1,17 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { ApiModule } from '../src/api.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { createTestApp } from './support/test-app.js';
 
 describe('Health (contract)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [ApiModule] }).compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
   });
 
   afterAll(async () => {
@@ -21,6 +16,11 @@ describe('Health (contract)', () => {
   it('GET /api/health → 200 { status: "ok" }', async () => {
     const res = await request(app.getHttpServer()).get('/api/health').expect(200);
     expect(res.body).toEqual({ status: 'ok' });
+  });
+
+  it('GET /api/health/ready → db and redis ok', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health/ready').expect(200);
+    expect(res.body).toEqual({ status: 'ok', db: 'ok', redis: 'ok' });
   });
 
   it('unknown route → 404 in the standard error shape', async () => {

@@ -50,9 +50,6 @@ jobs:
       - name: Install (also builds @krikbuzz/shared and generates the Prisma client)
         run: npm ci
 
-      - name: Apply database migrations
-        run: npm run db:deploy -w @krikbuzz/api
-
       - name: Formatting
         run: npm run format:check
 
@@ -65,7 +62,7 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Contract (e2e) tests
+      - name: Contract (e2e) tests (creates + migrates krikbuzz_test itself)
         run: npm run test:e2e
 
       - name: Build

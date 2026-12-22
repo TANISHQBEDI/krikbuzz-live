@@ -8,11 +8,11 @@ chat, AI commentary and "Ask the match". The demo match `demo` is always live, d
 
 ## Design docs
 
-| Doc | What's in it |
-|---|---|
-| [docs/HLD.md](docs/HLD.md) | Architecture, data model, API + WebSocket contract, key flows, scaling to 100k fans, decisions log |
-| [docs/LLD.md](docs/LLD.md) | Modules, classes, schema, algorithms (seq allocation, replay, prediction lock, scoring) |
-| [docs/PATTERNS.md](docs/PATTERNS.md) | Every design pattern used: the problem, why, code, trade-off |
+| Doc                                  | What's in it                                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| [docs/HLD.md](docs/HLD.md)           | Architecture, data model, API + WebSocket contract, key flows, scaling to 100k fans, decisions log |
+| [docs/LLD.md](docs/LLD.md)           | Modules, classes, schema, algorithms (seq allocation, replay, prediction lock, scoring)            |
+| [docs/PATTERNS.md](docs/PATTERNS.md) | Every design pattern used: the problem, why, code, trade-off                                       |
 
 ## Stack
 
@@ -60,12 +60,12 @@ CI (`.github/workflows/ci.yml`) runs all of the above against real Postgres and 
 All settings are environment variables, validated at startup (see `.env.example` and
 `apps/api/src/config/app-config.ts`). Notable ones:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `OVERS_PER_INNINGS` | `5` | Length of the demo match |
-| `BALL_INTERVAL_MS` | `2500` | Time between balls (max 3000) |
-| `LLM_PROVIDER` | `fake` | `groq` for real AI, `fake` for canned answers |
-| `CHAT_LIMIT` / `CHAT_WINDOW_MS` | `5` / `10000` | Chat rate limit |
+| Variable                        | Default       | Meaning                                       |
+| ------------------------------- | ------------- | --------------------------------------------- |
+| `OVERS_PER_INNINGS`             | `5`           | Length of the demo match                      |
+| `BALL_INTERVAL_MS`              | `2500`        | Time between balls (max 3000)                 |
+| `LLM_PROVIDER`                  | `fake`        | `groq` for real AI, `fake` for canned answers |
+| `CHAT_LIMIT` / `CHAT_WINDOW_MS` | `5` / `10000` | Chat rate limit                               |
 
 ## Roadmap
 

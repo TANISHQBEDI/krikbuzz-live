@@ -640,6 +640,20 @@ export class ModerationPipeline {
 NestJS's request pipeline is the same pattern: middleware → guards → pipes → interceptors → handler; any step can stop
 the request (a guard returning `false` → 403).
 
+**In the code today** (`apps/api/src/modules/auth/auth.decorators.ts`): `@Auth('admin')` puts two guards in a chain.
+`JwtAuthGuard` stops the request with 401 if the token is missing or invalid; otherwise `RolesGuard` stops it with 403
+if the role doesn't match; otherwise the handler runs.
+
+```ts
+export function Auth(...roles: Role[]) {
+  return applyDecorators(Roles(roles), UseGuards(JwtAuthGuard, RolesGuard)); // order = chain order
+}
+
+@Post(':id/simulate')
+@Auth('admin')            // fan → 403, no token → 401
+simulate() { ... }
+```
+
 **Trade-off.** Harder to see the full decision at a glance; keep the chain list in one place.
 
 ---

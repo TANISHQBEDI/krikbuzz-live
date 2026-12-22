@@ -29,6 +29,8 @@ describe('loadConfig', () => {
 
   it('requires a base URL and a model for an OpenAI-compatible provider; the smart model defaults to the fast one', () => {
     expect(() => loadConfig({ ...base, LLM_PROVIDER: 'openai-compatible' })).toThrow(/LLM_BASE_URL/);
+    expect(loadConfig({ ...base, LLM_BASE_URL: '', LLM_MODEL_FAST: '' }).llm.baseUrl).toBeUndefined(); // as in .env.example
+    expect(() => loadConfig({ ...base, LLM_BASE_URL: 'not a url' })).toThrow(/LLM_BASE_URL/);
     const cfg = loadConfig({
       ...base,
       LLM_PROVIDER: 'openai-compatible',

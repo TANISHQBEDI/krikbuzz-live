@@ -27,7 +27,7 @@ const EnvSchema = z.object({
   // Any provider with an OpenAI-compatible chat completions API: Groq, OpenRouter, Gemini, OpenAI, Mistral, Together,
   // a local Ollama... `fake` = canned answers (tests, no key).
   LLM_PROVIDER: z.enum(['openai-compatible', 'fake']).default('fake'),
-  LLM_BASE_URL: z.url().optional(),
+  LLM_BASE_URL: optionalString.pipe(z.url().optional()), // empty line in .env = not set
   LLM_API_KEY: optionalString,
   LLM_MODEL_FAST: optionalString,
   LLM_MODEL_SMART: optionalString,

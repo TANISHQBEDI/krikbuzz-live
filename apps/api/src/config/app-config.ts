@@ -36,6 +36,8 @@ const EnvSchema = z.object({
     .default('true')
     .transform((v) => v === 'true'),
   LLM_COMMENTARY_PER_MIN: z.coerce.number().int().min(0).default(20),
+  COMMENTARY_STALE_MS: z.coerce.number().int().min(1000).max(60_000).default(5000),
+  ASK_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(5),
 
   WS_REPLAY_LIMIT: z.coerce.number().int().min(100).max(100_000).default(5000),
   WS_MAX_BUFFERED_BYTES: z.coerce
@@ -71,6 +73,9 @@ export abstract class AppConfig {
     /** Send response_format=json_object for JSON tasks (turn off for providers that reject it). */
     jsonMode: boolean;
     commentaryPerMin: number;
+    /** A ball whose commentary would arrive later than this uses the template (late commentary is useless). */
+    commentaryStaleMs: number;
+    askLimitPerMin: number;
   };
   declare readonly ws: { replayLimit: number; maxBufferedBytes: number; recentBalls: number };
   declare readonly chat: { limit: number; windowMs: number };
@@ -119,6 +124,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       modelFast: e.LLM_MODEL_FAST,
       modelSmart: e.LLM_MODEL_SMART ?? e.LLM_MODEL_FAST, // one model is enough
       commentaryPerMin: e.LLM_COMMENTARY_PER_MIN,
+      commentaryStaleMs: e.COMMENTARY_STALE_MS,
+      askLimitPerMin: e.ASK_LIMIT_PER_MIN,
       jsonMode: e.LLM_JSON_MODE,
     },
     ws: {

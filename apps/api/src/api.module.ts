@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { InfraModule } from './infra/infra.module.js';
+import { AiModule } from './modules/ai/ai.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { FeedModule } from './modules/feed/feed.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
@@ -10,7 +11,7 @@ import { SimulatorControlModule } from './modules/simulator/simulator-control.mo
 
 /**
  * Root module of the API process (HTTP + WebSocket hub, runs x2).
- * Feature modules are added here as they are built: AI (Ask).
+ * Feature modules: auth, feed, realtime, admin simulator control, predictions, chat, AI (ask, summaries).
  */
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { SimulatorControlModule } from './modules/simulator/simulator-control.mo
     SimulatorControlModule,
     PredictionsModule,
     ChatModule,
+    AiModule,
   ],
 })
 export class ApiModule {}

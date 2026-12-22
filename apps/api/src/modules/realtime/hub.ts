@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AppConfig } from '../../config/app-config.js';
 import type { FanConnection } from './fan-connection.js';
-import { type OutMsg, seqOf } from './out-msg.js';
+import { type OutMsg, peek } from './out-msg.js';
 import { RecentBalls } from './recent-balls.js';
 
 /**
@@ -30,9 +30,10 @@ export class Hub {
 
   /** Called for every message arriving from Redis. */
   broadcast(matchId: string, json: string): void {
-    const seq = seqOf(json); // parsed once per message, not per socket
+    const { seq, commentary } = peek(json); // parsed once per message, not per socket
     const msg: OutMsg = seq === undefined ? { json } : { json, seq };
     if (seq !== undefined) this.recentFor(matchId).add({ json, seq });
+    if (commentary) this.recentFor(matchId).setCommentary(commentary.ballSeq, commentary.text);
 
     const room = this.rooms.get(matchId);
     if (!room) return;

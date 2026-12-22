@@ -17,7 +17,7 @@ chat, AI commentary and "Ask the match". The demo match `demo` is always live, d
 ## Stack
 
 TypeScript everywhere · **NestJS 12** API + Worker · **`ws`** WebSockets · **PostgreSQL 16 + Prisma 7** ·
-**Redis 7** (pub/sub, rate limits, BullMQ) · **Next.js 16** + Tailwind · **any OpenAI-compatible LLM** (Groq, OpenRouter, Gemini, Ollama…) · **Vitest** + Supertest ·
+**Redis 7** (pub/sub, rate limits) · **Next.js 16** + Tailwind · **any OpenAI-compatible LLM** (Groq, OpenRouter, Gemini, Ollama…) · **Vitest** + Supertest ·
 Docker Compose + Caddy on Oracle Cloud.
 
 ```
@@ -70,12 +70,14 @@ CI (`.github/workflows/ci.yml`) runs all of the above against real Postgres and 
 All settings are environment variables, validated at startup (see `.env.example` and
 `apps/api/src/config/app-config.ts`). Notable ones:
 
-| Variable                        | Default       | Meaning                                                                                                                 |
-| ------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `OVERS_PER_INNINGS`             | `5`           | Length of the demo match                                                                                                |
-| `BALL_INTERVAL_MS`              | `2500`        | Time between balls (max 3000)                                                                                           |
-| `LLM_PROVIDER`                  | `fake`        | `openai-compatible` for real AI (+ `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`/`_SMART`), `fake` for canned answers |
-| `CHAT_LIMIT` / `CHAT_WINDOW_MS` | `5` / `10000` | Chat rate limit                                                                                                         |
+| Variable                                         | Default       | Meaning                                                                                                                 |
+| ------------------------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `OVERS_PER_INNINGS`                              | `5`           | Length of the demo match                                                                                                |
+| `BALL_INTERVAL_MS`                               | `2500`        | Time between balls (max 3000)                                                                                           |
+| `LLM_PROVIDER`                                   | `fake`        | `openai-compatible` for real AI (+ `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`/`_SMART`), `fake` for canned answers |
+| `CHAT_LIMIT` / `CHAT_WINDOW_MS`                  | `5` / `10000` | Chat rate limit                                                                                                         |
+| `LLM_COMMENTARY_PER_MIN` / `COMMENTARY_STALE_MS` | `20` / `5000` | LLM commentary budget; older than this → template                                                                       |
+| `ASK_LIMIT_PER_MIN`                              | `5`           | Ask the match questions per user per minute                                                                             |
 
 ## Roadmap
 
@@ -85,6 +87,6 @@ All settings are environment variables, validated at startup (see `.env.example`
 - [x] WebSocket hub, Redis fan-out, reconnect replay (M3, G1)
 - [x] Predictions + leaderboard (M4)
 - [x] Chat + rate limit + moderation (M5)
-- [ ] AI commentary, Ask the match, innings summary (M6, G2)
+- [x] AI commentary, Ask the match, innings summary (M6, G2)
 - [ ] Web UI (M7) + PWA
 - [ ] Deployment (Oracle Cloud) + load test

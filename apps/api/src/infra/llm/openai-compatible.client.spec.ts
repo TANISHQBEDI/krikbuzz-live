@@ -40,6 +40,8 @@ describe('OpenAiCompatibleLlmClient', () => {
       modelSmart: 'smart-model',
       jsonMode: true,
       commentaryPerMin: 20,
+      commentaryStaleMs: 5000,
+      askLimitPerMin: 5,
       ...over,
     });
   const req: LlmRequest = {

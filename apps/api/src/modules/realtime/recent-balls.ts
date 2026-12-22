@@ -32,6 +32,20 @@ export class RecentBalls {
     return this.items.slice(start, start + limit);
   }
 
+  /**
+   * Commentary arrives a moment after its ball: fold it into the stored ball so a fan replaying from memory gets the
+   * same ball the database would give them.
+   */
+  setCommentary(ballSeq: number, text: string): void {
+    const first = this.items[0]?.seq;
+    if (first === undefined) return;
+    const item = this.items[ballSeq - first];
+    if (!item || item.seq !== ballSeq) return;
+    const ball = JSON.parse(item.json) as { commentary?: string | null };
+    ball.commentary = text;
+    this.items[ballSeq - first] = { json: JSON.stringify(ball), seq: ballSeq };
+  }
+
   get lastSeq(): number | null {
     return this.items.at(-1)?.seq ?? null;
   }

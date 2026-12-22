@@ -41,3 +41,16 @@ describe('RecentBalls', () => {
     expect(seqs(r.after(0, 100))).toEqual([1, 2, 3]);
   });
 });
+
+describe('RecentBalls.setCommentary', () => {
+  const ball = (seq: number) => ({ json: JSON.stringify({ type: 'ball', seq, commentary: null }), seq });
+
+  it('folds late commentary into the stored ball; unknown seqs are ignored', () => {
+    const r = new RecentBalls(3);
+    for (const s of [1, 2, 3, 4]) r.add(ball(s)); // 1 evicted
+    r.setCommentary(3, 'FOUR!');
+    r.setCommentary(1, 'gone'); // evicted: ignored
+    r.setCommentary(9, 'future'); // not seen: ignored
+    expect(r.after(1, 10)!.map((m) => JSON.parse(m.json).commentary)).toEqual([null, 'FOUR!', null]);
+  });
+});

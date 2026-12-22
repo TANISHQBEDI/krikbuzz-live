@@ -57,8 +57,28 @@ export interface LeaderboardResponse {
   leaderboard: LeaderboardEntry[];
 }
 
+export interface AskRequest {
+  question: string;
+}
+
 export interface AskResponse {
   answer: string;
+  /** True when the data can't answer it (the answer is then the standard refusal line). */
+  refused: boolean;
+  /** The ball the answer is based on; null before the first ball. */
+  asOf: { seq: number; innings: number; overs: string } | null;
+}
+
+export interface InningsSummaryView {
+  innings: number;
+  summary: string;
+  highlights: string[];
+  createdAt: string;
+}
+
+export interface SummariesResponse {
+  /** Summaries of the current loop of the match, innings ascending. */
+  summaries: InningsSummaryView[];
 }
 
 /** Every error response has this shape. */

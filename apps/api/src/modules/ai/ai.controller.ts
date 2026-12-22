@@ -1,0 +1,47 @@
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
+import type { AskResponse, SummariesResponse } from '@krikbuzz/shared';
+import { PrismaService } from '../../infra/prisma/prisma.service.js';
+import { Auth, CurrentUser } from '../auth/auth.decorators.js';
+import type { AuthUser } from '../auth/auth.types.js';
+import { type AskDto, AskSchema } from './ask/ask.schemas.js';
+import { AskService } from './ask/ask.service.js';
+
+@Controller('matches/:id')
+export class AiController {
+  constructor(
+    private readonly askService: AskService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /** 200 { answer, refused, asOf } (refusals are 200 too) — 400, 401, 404, 429 + Retry-After, 503 ai_unavailable. */
+  @Post('ask')
+  @HttpCode(200)
+  @Auth()
+  ask(
+    @Param('id') matchId: string,
+    @CurrentUser() user: AuthUser,
+    @Body({ schema: AskSchema }) dto: AskDto,
+  ): Promise<AskResponse> {
+    return this.askService.ask(user.id, matchId, dto.question);
+  }
+
+  /** AI innings summaries (G2) of the match's current loop. */
+  @Get('summaries')
+  async summaries(@Param('id') matchId: string): Promise<SummariesResponse> {
+    const match = await this.prisma.match.findUnique({ where: { id: matchId }, select: { cycle: true } });
+    if (!match)
+      throw new NotFoundException({ error: 'match_not_found', message: `No match with id "${matchId}".` });
+    const rows = await this.prisma.inningsSummary.findMany({
+      where: { matchId, cycle: match.cycle },
+      orderBy: { innings: 'asc' },
+    });
+    return {
+      summaries: rows.map((r) => ({
+        innings: r.innings,
+        summary: r.summary,
+        highlights: r.highlights as string[],
+        createdAt: r.createdAt.toISOString(),
+      })),
+    };
+  }
+}

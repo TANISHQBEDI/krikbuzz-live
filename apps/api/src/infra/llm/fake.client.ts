@@ -1,9 +1,11 @@
-import type { LlmClient, LlmRequest } from './llm-client.js';
+import { type LlmClient, type LlmRequest, LlmUnavailableError } from './llm-client.js';
 
 /**
- * Deterministic stand-in for tests and for running without an API key (LLM_PROVIDER=fake).
- * Moderation: flags a few insults the local blocklist deliberately doesn't contain, so tests can prove the LLM layer
- * of the chain is consulted. Other purposes return simple, data-free placeholders.
+ * Deterministic stand-in for tests and for running without a provider (LLM_PROVIDER=fake).
+ * - moderation: flags a few insults the blocklist deliberately lacks, so tests prove the LLM link of the chain runs;
+ * - ask: always the refusal token (it has no facts to answer from);
+ * - commentary, summary: "unavailable", so those features show their deterministic fallbacks.
+ * Tests pass `overrides` to script any other reply.
  */
 export class FakeLlmClient implements LlmClient {
   static readonly FLAGGED = ['idiot', 'moron', 'loser', 'kill you', 'shut up'];
@@ -25,12 +27,11 @@ export class FakeLlmClient implements LlmClient {
           hit ? { abusive: true, category: 'harassment' } : { abusive: false, category: 'none' },
         );
       }
-      case 'commentary':
-        return 'And that is bowled.';
       case 'ask':
-        return "I can only answer from this match's data, and it doesn't cover that.";
+        return 'REFUSAL';
+      case 'commentary':
       case 'summary':
-        return JSON.stringify({ summary: 'An innings was played.', highlights: ['One', 'Two', 'Three'] });
+        throw new LlmUnavailableError('fake LLM: no AI configured');
     }
   }
 }

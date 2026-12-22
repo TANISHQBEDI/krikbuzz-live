@@ -112,6 +112,25 @@ describe('Simulator (Worker integration)', () => {
     expect(result.runs).toBe(balls.reduce((s, b) => s + b.runsBat + b.extras, 0));
   });
 
+  it('every ball gets commentary in the background (template without an LLM)', async () => {
+    const prisma = worker.get(PrismaService);
+    const recent = await prisma.ball.findMany({
+      where: { matchId: DEMO_MATCH_ID },
+      orderBy: { seq: 'desc' },
+      take: 3,
+    });
+    const ids = recent.map((b) => b.id);
+    const done = await waitFor(
+      async () => {
+        const rows = await prisma.ball.findMany({ where: { id: { in: ids } } });
+        return rows.every((r) => r.commentary) ? rows : null;
+      },
+      5_000,
+      100,
+    );
+    expect(done).toHaveLength(3);
+  });
+
   async function startPrismaOnly(): Promise<PrismaService> {
     const moduleRef = await Test.createTestingModule({ imports: [WorkerModule] })
       .overrideProvider(SimulatorService)

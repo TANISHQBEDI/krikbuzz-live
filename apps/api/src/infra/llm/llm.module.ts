@@ -19,7 +19,9 @@ import { OpenAiCompatibleLlmClient } from './openai-compatible.client.js';
           );
           return new OpenAiCompatibleLlmClient(config.llm);
         }
-        new Logger('LlmModule').warn('LLM_PROVIDER=fake: AI features use canned responses');
+        new Logger('LlmModule').warn(
+          'LLM_PROVIDER=fake: no AI; commentary and summaries use templates, Ask refuses',
+        );
         return new FakeLlmClient();
       },
     },

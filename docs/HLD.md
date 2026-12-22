@@ -19,8 +19,8 @@ AI commentary per ball, and an "Ask the match" Q&A that never invents numbers.
 | M3 fan-out < 1 s + replay | WebSocket hub per instance, **Redis pub/sub** between instances, **subscribe-then-replay** on connect. |
 | M4 predictions | Unique constraint = "one per fan per over". Lock check serialized against "over started" with a row lock. Scoring is **idempotent**. |
 | M5 chat | Redis **sliding-window** rate limiter (works across instances), blocklist + LLM moderation → `422`. |
-| M6a commentary | **BullMQ job queue** off the hot path; cache + template fallback because the LLM free tier can't cover one call per ball (§9). |
-| M6b ask | **Grounded generation**: numbers come from SQL; LLM only phrases; a validator rejects any number not in the facts. |
+| M6a commentary | **In-process job queue** in the Worker, off the hot path (ball published first); cache + budget + output guard + template fallback, because the LLM free tier can't cover one call per ball (§9). |
+| M6b ask | **Grounded generation**: numbers come from code (fact sheet from the ball log); LLM only phrases; a validator rejects any number or player not in the facts → refusal. |
 | G1 2 instances | API instances are **stateless**; all single-writer jobs live in one **Worker** process. |
 | "50 clients, every ball, < 1 s" | Serialize each ball once, send the same bytes to all sockets; per-connection bounded send queue. |
 
@@ -40,7 +40,7 @@ Postgres/MongoDB, ws/Socket.IO, Redis). We pick the most in-demand combination: 
 | Validation | **zod** schemas via Nest 12's built-in `StandardSchemaValidationPipe` (`@Body({ schema })`) | Bad input → `400` before reaching services; one validation library for env and requests. |
 | DB | **PostgreSQL 16 + Prisma 7** (driver adapter `@prisma/adapter-pg`) | Typed client + migrations; raw SQL (`$queryRaw`) for the seq allocation. |
 | Pub/sub, rate limit | **Redis 7 + `ioredis`** | Separate connections for publish and subscribe (a subscribed connection can't run other commands). |
-| Background jobs | **BullMQ** (Redis-backed queues) in the Worker process | Jobs survive a Worker restart; retries and concurrency control built in. |
+| Background jobs | In-process queue + Nest event emitter in the Worker | Commentary jobs are worthless after 5 s, so a durable queue (BullMQ) buys nothing; a boot catch-up covers restarts (decision 13). |
 | Auth | `@nestjs/jwt` (HS256) + **scrypt** (Node built-in), `JwtAuthGuard` + `RolesGuard` behind one `@Auth('admin')` decorator | Role from DB, never from the request body. |
 | LLM | **Any OpenAI-compatible provider** (Groq, OpenRouter, Gemini, OpenAI, Ollama…) via plain `fetch`, behind an `LlmClient` interface; chosen by config | No vendor SDK, no lock-in: switching provider is an env change. A non-compatible provider = one new adapter class. |
 | Web | **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4**, PWA via Serwist | Live widgets are client components; scorecard shell can be cached offline. |
@@ -50,7 +50,7 @@ Postgres/MongoDB, ws/Socket.IO, Redis). We pick the most in-demand combination: 
 | Hosting | **Oracle Cloud Always Free** VM + Docker Compose + Caddy (auto HTTPS) | Only $0 option that never sleeps (§11). |
 
 Pinned versions (Dec 2026): Node 24, TypeScript 6.0 (the Nest CLI doesn't support TS 7 yet), NestJS 12,
-Next.js 16, Prisma 7.10 (8.x is still a release candidate), ioredis 6, BullMQ 6, Vitest 4.
+Next.js 16, Prisma 7.10 (8.x is still a release candidate), ioredis 6, Vitest 4.
 
 ### 3.1 Why this stack over the other allowed options
 
@@ -149,7 +149,7 @@ krikbuzz-live/
     api/                      NestJS project, two entrypoints from one codebase
       src/
         main.ts               API process: HTTP + /ws  (run ×2)
-        worker.ts             Worker process: simulator, BullMQ processors (run ×1)
+        worker.ts             Worker process: simulator, over scoring, commentary, innings summaries (run ×1)
         domain/               Ball, Scoreboard, buckets, scoring rules: pure TS, no I/O → easy unit tests
         modules/
           auth/  feed/  realtime/  simulator/  predictions/  chat/  ai/
@@ -221,7 +221,8 @@ the exact scoreboard after that ball: clients never compute cricket rules themse
 | `GET /api/matches/:id/predictions/me` * | fan/admin | `{ predictions, totalPoints, rank }` | 401, 404 |
 | `POST /api/matches/:id/chat` `{text}` | fan/admin | `201` message | 401, 422 `blocked_by_moderation`, 429 + `Retry-After` |
 | `GET /api/matches/:id/chat?before=&limit=` * | – | `{ messages: [...] }` newest first | 404 |
-| `POST /api/matches/:id/ask` `{question}` | fan/admin | `{ "answer": "..." }` (refusals are also 200) | 401, 429 |
+| `POST /api/matches/:id/ask` `{question}` | fan/admin | `200 { "answer": "...", refused, asOf }` (refusals are also 200) | 400, 401, 404, 429, 503 `ai_unavailable` |
+| `GET /api/matches/:id/summaries` * | – | `{ summaries: [{ innings, summary, highlights[3] }] }` (G2) | 404 |
 | `POST /api/matches/:id/simulate` `{action?}` | **admin** | `202` | 401, 403 for fans |
 
 `simulate` actions: `ball` (bowl one now, default), `pause`, `resume`, `reset`, `speed {ms}` (clamped to ≤ 3000).
@@ -407,3 +408,5 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 10 | WS replay depth | Newest `WS_REPLAY_LIMIT` (5000) missed balls; older via REST. Protects a `since=0` connect after days of looping (≈34k balls/day) | Decided |
 | 11 | WS greeting | First frame is `match_state` (no `seq`); only `ball` frames carry `seq` | Decided |
 | 12 | LLM provider is config, not code | One adapter for the OpenAI-compatible chat API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_*`) covers Groq, OpenRouter, Gemini, OpenAI, Ollama; no vendor SDK. |
+| 13 | No BullMQ | Commentary runs on an in-process queue in the Worker: a line is useless after `COMMENTARY_STALE_MS` (5 s), so persisting jobs across restarts buys nothing; on boot, balls without commentary get the template. |
+| 14 | Ask is fan/admin only, 5/min | Each question is an LLM call: auth + a per-user Redis limit (`ASK_LIMIT_PER_MIN`) protect the free tier. LLM down → `503 ai_unavailable`, never an unchecked answer. |

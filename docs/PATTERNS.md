@@ -23,6 +23,7 @@ Quick index:
 | A13 | Command message | admin `/simulate` → Worker |
 | A14 | In-memory ring buffer of recent events | reconnect replay without hitting Postgres |
 | A15 | Deterministic fast path before the LLM | Ask the match: common questions answered by code |
+| A16 | Precompute + batch (cache warm-up) | AI commentary for every scripted delivery, ~20 LLM calls in total |
 
 ---
 
@@ -467,7 +468,7 @@ for a minute), `modules/ai/commentary/commentator.ts`. Every AI feature has its 
 | Commentary | deterministic template line (grounded by construction) |
 | Moderation | blocklist only (fail-open, documented) |
 | Innings summary | deterministic summary + 3 highlights from the same fact sheet |
-| Ask | `503 ai_unavailable` (an unchecked answer is never sent) |
+| Ask | common questions answered by code (A15); others `503 ai_unavailable` (an unchecked answer is never sent) |
 | No provider configured (`LLM_PROVIDER=fake`) | templates, blocklist, deterministic summaries; Ask refuses |
 
 ---
@@ -662,6 +663,47 @@ questions are still answered when the LLM is down*).
 correct). A phrasing it *mis*-recognises would get the wrong section, which is why the rules are narrow and the
 fall-through list is broad. `source: 'data' | 'ai'` in the response tells the UI (and the walkthrough) which path
 answered.
+
+## A16. Precompute + batch (cache warm-up)
+
+**Problem.** The spec wants "one line of AI commentary for every ball". The simulator bowls ~34,500 balls a day; the
+free tier allows ~100 LLM requests a day *for every AI feature together*. One call per ball, even with a budget,
+gave AI lines on only ~3.5% of balls (measured); the rest were templates.
+
+**Why here.** The demo match is seeded: it replays `scriptCount` scripts, each with either team batting first, so
+there are only `lcm(scriptCount, 2)` distinct matches (10 with the defaults) and **560 distinct deliveries**, all
+known in advance by running the same `MatchEngine` the simulator runs. So instead of asking per ball, the Worker asks
+per *innings*: one LLM call returns a JSON list of lines for ~28 deliveries. Each line still goes through the same
+guard as a live line (A12), and goes into the same cache the live pipeline reads (A10, keyed by the ball facts).
+~20 calls, once, and from then on every ball's commentary is a cache hit: an AI line with no quota spent.
+
+```ts
+// Batch (one call, many deliveries); every line guarded on its own
+const raw = await llm.complete({ purpose: 'commentary', json: true,
+  user: `DELIVERIES:\n${JSON.stringify(deliveries.map((f, i) => ({ i, ...f })))}` });
+for (const { i, text } of Reply.parse(parseJsonObject(raw)).lines)
+  if (checkCommentary(text, deliveries[i], roster).ok) out[i] = text;   // else null → retried, then live path
+
+// Precompute: walk every distinct scripted match, skip what is cached, pace the calls
+for (let k = 0; k < lcm(scriptCount, 2); k++) {
+  const engine = MatchEngine.start(engineCfg, currentCycle + k);         // same engine, same seeds as the simulator
+  // ...group ballFacts(engine.next()) by innings, drop keys already in the cache
+}
+for (const innings of todo) {
+  await sleep(gapMs);                                                    // 60 s: a ~4-5K-token batch under 8K tokens/min
+  const lines = await batch.comment(innings);
+  for (const [i, line] of lines.entries()) if (line) await cache.set(keys[i], line);
+}
+```
+
+**In the code:** `modules/ai/commentary/batch-commentator.ts`, `commentary-warmer.ts` (runs in the background at
+Worker boot; `COMMENTARY_WARMUP`, `COMMENTARY_WARMUP_GAP_MS`). Tests: `commentary-warmer.spec.ts` (one call per
+innings, paced; idempotent second boot makes no call; guard-rejected lines get a second pass; a 429 waits and retries).
+
+**Trade-off.** The same delivery always gets the same line, so a fan watching for hours sees lines repeat (the whole
+demo repeats every ~24 minutes anyway). A ball the warm-up hasn't reached yet, or one created by admin `simulate`,
+uses the live path: budgeted per-ball LLM call, else template. With real (unscripted) matches this pattern doesn't
+apply as-is; the per-ball pipeline with its budget is what would scale with a paid tier.
 
 ---
 

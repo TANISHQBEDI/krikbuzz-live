@@ -338,8 +338,13 @@ The design must work within any of them.
 The simulator produces 1 ball / 2.5 s = **~34,500 balls/day**. So one LLM call per ball would hit the daily cap within the first hour.
 
 Design:
-- **Seeded simulator.** Each cycle uses `seed = cycle % 5`, so the match is one of 5 scripted-but-random matches.
-- **Commentary cache** keyed by a hash of the ball facts. After each script has been seen once, commentary is a DB hit.
+- **Seeded simulator.** Each cycle uses `seed = cycle % 5`, so the match is one of 5 scripted-but-random matches (10 with
+  the batting order alternating): **560 distinct deliveries** in total.
+- **Commentary warm-up** (PATTERNS A16): at Worker boot, AI lines for all 560 are written in batches, one LLM call per
+  innings (~20 calls, paced under the tokens-per-minute limit), each line checked by the guard. Once done, every ball's
+  commentary is an AI line from the cache, at no quota cost. (Before this, the per-ball budget gave AI lines on ~3.5% of
+  balls.)
+- **Commentary cache** keyed by a hash of the ball facts. Warm-up and live lines both land there.
 - **Token-bucket budget for LLM calls only** (e.g. 20/min for commentary) reserves quota for ask, moderation and summaries; each uses a
   different model where possible (limits are per model).
 - **Staleness rule**: a commentary job older than 5 s skips the LLM (late commentary is useless).

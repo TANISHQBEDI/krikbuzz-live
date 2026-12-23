@@ -61,6 +61,7 @@ All env vars are parsed once at boot with zod. A bad value crashes on startup in
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`, `LLM_MODEL_SMART`, `LLM_JSON_MODE` | –, –, –, = fast, `true` | llm (fast: commentary/moderation, smart: ask/summary) |
 | `LLM_EXTRA_BODY` | – | JSON object merged into every request (provider-specific, e.g. `{"reasoning":{"effort":"none"}}` on OpenRouter) |
 | `LLM_COMMENTARY_PER_MIN`, `LLM_COMMENTARY_PER_DAY` | `20`, `0` (no cap) | commentary token bucket + daily cap (UTC day, Worker memory) |
+| `COMMENTARY_WARMUP`, `COMMENTARY_WARMUP_GAP_MS` | `true`, `60000` | batch commentary warm-up at Worker boot |
 | `COMMENTARY_STALE_MS`, `ASK_LIMIT_PER_MIN` | `5000`, `5` | commentary staleness, Ask rate limit (LLM questions only) |
 | `TRUST_PROXY` | `0` | reverse-proxy hops in front of the API (Caddy = 1), so per-IP limits see the fan's IP |
 | `LLM_COMMENTARY_PER_MIN` | `20` | commentary budget |
@@ -575,6 +576,12 @@ new CachingCommentator(cacheStore,                                   // A10: hit
       new LlmCommentator(llm)),                                      // prompt = this ball's facts JSON only (M6a)
     new TemplateCommentator(), ROSTER))
 ```
+
+Warm-up [A16]: `CommentaryWarmer` (Worker, background at boot, off with the fake provider or `COMMENTARY_WARMUP=false`)
+runs `MatchEngine.start(cfg, cycle)` for the `lcm(scriptCount, 2)` distinct matches starting at the current loop,
+groups `ballFacts` by innings, skips keys already cached (`existing(keys)`), and sends each innings to
+`BatchCommentator` (one JSON call, ≤ 36 deliveries; each line `checkCommentary`-ed) with `COMMENTARY_WARMUP_GAP_MS`
+(60 s) between calls; 429 → wait 60 s, retry ×3; rejected lines get one more pass. Lines go into the same cache.
 
 - `BallFacts` (`domain/commentary/ball-facts.ts`): ball "3.4", innings, batting team, bowler, batter, non-striker, runs
   off bat, extras + type, wicket, score/overs after, target. Cache key = sha256 of the facts JSON.

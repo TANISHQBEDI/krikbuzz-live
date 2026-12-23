@@ -42,6 +42,8 @@ describe('OpenAiCompatibleLlmClient', () => {
       commentaryPerMin: 20,
       commentaryPerDay: 0,
       commentaryStaleMs: 5000,
+      commentaryWarmup: false,
+      commentaryWarmupGapMs: 0,
       askLimitPerMin: 5,
       ...over,
     });

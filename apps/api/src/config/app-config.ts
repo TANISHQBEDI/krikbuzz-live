@@ -56,6 +56,13 @@ const EnvSchema = z.object({
   LLM_COMMENTARY_PER_MIN: z.coerce.number().int().min(0).default(20),
   LLM_COMMENTARY_PER_DAY: z.coerce.number().int().min(0).default(0), // 0 = no daily cap
   COMMENTARY_STALE_MS: z.coerce.number().int().min(1000).max(60_000).default(5000),
+  // Worker boot: write AI commentary for every scripted delivery in batches (one call per innings), cached for good.
+  COMMENTARY_WARMUP: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  // Pause between warm-up calls: keeps a ~4K-token batch under free-tier tokens-per-minute limits (Groq: 8K/min).
+  COMMENTARY_WARMUP_GAP_MS: z.coerce.number().int().min(0).default(60_000),
   ASK_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(5),
 
   WS_REPLAY_LIMIT: z.coerce.number().int().min(100).max(100_000).default(5000),
@@ -102,6 +109,9 @@ export abstract class AppConfig {
     commentaryPerDay: number;
     /** A ball whose commentary would arrive later than this uses the template (late commentary is useless). */
     commentaryStaleMs: number;
+    /** Batch-generate commentary for every scripted delivery at Worker boot (PATTERNS A16). */
+    commentaryWarmup: boolean;
+    commentaryWarmupGapMs: number;
     askLimitPerMin: number;
   };
   declare readonly ws: { replayLimit: number; maxBufferedBytes: number; recentBalls: number };
@@ -154,6 +164,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       commentaryPerMin: e.LLM_COMMENTARY_PER_MIN,
       commentaryPerDay: e.LLM_COMMENTARY_PER_DAY,
       commentaryStaleMs: e.COMMENTARY_STALE_MS,
+      commentaryWarmup: e.COMMENTARY_WARMUP,
+      commentaryWarmupGapMs: e.COMMENTARY_WARMUP_GAP_MS,
       askLimitPerMin: e.ASK_LIMIT_PER_MIN,
       jsonMode: e.LLM_JSON_MODE,
       extraBody: e.LLM_EXTRA_BODY,

@@ -221,7 +221,7 @@ the exact scoreboard after that ball: clients never compute cricket rules themse
 | `GET /api/matches/:id/predictions/me` * | fan/admin | `{ predictions, totalPoints, rank }` | 401, 404 |
 | `POST /api/matches/:id/chat` `{text}` | fan/admin | `201` message | 401, 422 `blocked_by_moderation`, 429 + `Retry-After` |
 | `GET /api/matches/:id/chat?before=&limit=` * | – | `{ messages: [...] }` newest first | 404 |
-| `POST /api/matches/:id/ask` `{question}` | fan/admin | `200 { "answer": "...", refused, asOf }` (refusals are also 200) | 400, 401, 404, 429, 503 `ai_unavailable` |
+| `POST /api/matches/:id/ask` `{question}` | anyone (token optional) | `200 { "answer": "...", refused, asOf, source }` (refusals are also 200) | 400, 401 (invalid token), 404, 429, 503 `ai_unavailable` |
 | `GET /api/matches/:id/summaries` * | – | `{ summaries: [{ innings, summary, highlights[3] }] }` (G2) | 404 |
 | `POST /api/matches/:id/simulate` `{action?}` | **admin** | `202` | 401, 403 for fans |
 
@@ -318,6 +318,9 @@ If the LLM is down, the blocklist still runs and the message is allowed (fail-op
 
 ### 8.5 Ask the match
 
+0. **Fast path** (PATTERNS A15): common questions (score, top scorer, best bowler, run rates, a named player's line,
+   extras, result, who's batting) are answered by code straight from the fact sheet. No LLM call, no quota, works when
+   the LLM is down. Everything else continues below.
 1. Build a **fact sheet** from SQL: score, batting card (runs, balls, 4s, 6s, SR), bowling card, extras, fall of wickets,
    last over, partnerships. Cached per `(matchId, last_seq)`.
 2. Prompt: system rules ("use only FACTS; if the facts don't contain it, reply exactly with the refusal line"), facts JSON,
@@ -412,6 +415,6 @@ Redis pub/sub itself is not the issue: one message per ball to ~20 subscribers.
 | 11 | WS greeting | First frame is `match_state` (no `seq`); only `ball` frames carry `seq` | Decided |
 | 12 | LLM provider is config, not code | One adapter for the OpenAI-compatible chat API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_*`) covers Groq, OpenRouter, Gemini, OpenAI, Ollama; no vendor SDK. |
 | 13 | No BullMQ | Commentary runs on an in-process queue in the Worker: a line is useless after `COMMENTARY_STALE_MS` (5 s), so persisting jobs across restarts buys nothing; on boot, balls without commentary get the template. |
-| 14 | Ask is fan/admin only, 5/min | Each question is an LLM call: auth + a per-user Redis limit (`ASK_LIMIT_PER_MIN`) protect the free tier. LLM down → `503 ai_unavailable`, never an unchecked answer. |
+| 14 | Ask is open to anyone; LLM questions 5/min | The spec's contract shows no token, so Ask accepts anonymous fans (an invalid token is still 401). Common questions are answered by code (no LLM, unlimited). Questions that need the LLM are limited per user, or per IP when anonymous (`ASK_LIMIT_PER_MIN`; `TRUST_PROXY` so the IP is the fan's behind Caddy). LLM down → common questions still answered; others `503 ai_unavailable`, never an unchecked answer. |
 | 15 | Free tier = OpenRouter, 50 requests/day | Without $10 of credits OpenRouter allows 20/min and 50/day on `:free` models. Commentary is capped (`LLM_COMMENTARY_PER_DAY`, e.g. 15) so moderation, Ask and summaries keep working; templates + cache cover the rest. Reasoning models are run with reasoning off via `LLM_EXTRA_BODY` (else they spend `max_tokens` thinking and return nothing). Models chosen by live probing: fast `nvidia/nemotron-3.5-lightning:free`, smart `nvidia/nemotron-3.5-super-vl:free`. |
 | 16 | Provider = Groq, `qwen/qwen3.8-27b` for both roles | Probed with the app's own prompts and guards (Dec 2026): Qwen 3.8 27B answered 7/7 Ask checks correctly (incl. tied leaders, refusals, a prompt injection), wrote valid grounded summary JSON and lively commentary in 150–900 ms. It is the only free Groq model whose reasoning can be switched off (`LLM_EXTRA_BODY='{"reasoning_effort":"none"}'`); GPT-OSS 120B/20B can only lower it, so with our small `max_tokens` they returned nothing (moderation then failed open). One model = one quota (100/day), so commentary is capped at 40/day. Caveat: Qwen 3.8 is a Groq *preview* model; switching back to OpenRouter is the commented lines in `.env`. Supersedes the model choice in 15. |

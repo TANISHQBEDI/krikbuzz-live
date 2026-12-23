@@ -61,7 +61,8 @@ All env vars are parsed once at boot with zod. A bad value crashes on startup in
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`, `LLM_MODEL_SMART`, `LLM_JSON_MODE` | –, –, –, = fast, `true` | llm (fast: commentary/moderation, smart: ask/summary) |
 | `LLM_EXTRA_BODY` | – | JSON object merged into every request (provider-specific, e.g. `{"reasoning":{"effort":"none"}}` on OpenRouter) |
 | `LLM_COMMENTARY_PER_MIN`, `LLM_COMMENTARY_PER_DAY` | `20`, `0` (no cap) | commentary token bucket + daily cap (UTC day, Worker memory) |
-| `COMMENTARY_STALE_MS`, `ASK_LIMIT_PER_MIN` | `5000`, `5` | commentary staleness, Ask rate limit |
+| `COMMENTARY_STALE_MS`, `ASK_LIMIT_PER_MIN` | `5000`, `5` | commentary staleness, Ask rate limit (LLM questions only) |
+| `TRUST_PROXY` | `0` | reverse-proxy hops in front of the API (Caddy = 1), so per-IP limits see the fan's IP |
 | `LLM_COMMENTARY_PER_MIN` | `20` | commentary budget |
 | `CHAT_LIMIT`, `CHAT_WINDOW_MS` | `5`, `10000` | chat |
 | `WEB_ORIGIN` | – | CORS |
@@ -599,14 +600,17 @@ const sheet = new FactSheetBuilder(match, ballsOfCurrentLoop).all().build();
 Cricket rules encoded: wides aren't balls faced (no-balls are); byes/leg byes aren't charged to the bowler; run outs
 aren't the bowler's wicket. `MatchFactsService.current()` caches the sheet per instance until `last_seq` changes.
 
-`AskService.ask(userId, matchId, question)`:
+`POST /api/matches/:id/ask` uses `@OptionalAuth()`: no token → anonymous; a token that is present but invalid → 401.
+`AskService.ask({ userId?, ip }, matchId, question)`:
 1. Fact sheet (404 for an unknown match).
-2. Rate limit `ASK_LIMIT_PER_MIN` (5) per user, Redis sliding window → 429 + Retry-After.
-3. `llm.complete({ purpose: 'ask', model: 'smart', temperature: 0, timeoutMs: 8000, system, user: FACTS + <<<question>>> })`;
+2. `directAnswer(question, sheet, ROSTER)` [A15] → if it answers: `200 { answer, refused: false, asOf, source: 'data' }`.
+3. Rate limit `ASK_LIMIT_PER_MIN` (5) per user (`ask:u:<id>`) or per IP (`ask:ip:<ip>`), Redis sliding window → 429 +
+   Retry-After.
+4. `llm.complete({ purpose: 'ask', model: 'smart', temperature: 0, timeoutMs: 8000, system, user: FACTS + <<<question>>> })`;
    error → `503 ai_unavailable`.
-4. Reply starting `REFUSAL` → `{ answer: REFUSAL, refused: true }`.
-5. `checkGrounded(answer, { facts: sheet, alsoAllowed: [question], roster })` fails → refusal (reason logged).
-6. `200 { answer, refused: false, asOf: { seq, innings, overs } }`.
+5. Reply starting `REFUSAL` → `{ answer: REFUSAL, refused: true, source: 'ai' }`.
+6. `checkGrounded(answer, { facts: sheet, alsoAllowed: [question], roster })` fails → refusal (reason logged).
+7. `200 { answer, refused: false, asOf: { seq, innings, overs }, source: 'ai' }`.
 
 ### 10.4 Innings summary (G2)
 

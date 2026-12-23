@@ -68,6 +68,9 @@ const EnvSchema = z.object({
 
   CHAT_LIMIT: z.coerce.number().int().min(1).default(5),
   CHAT_WINDOW_MS: z.coerce.number().int().min(1000).default(10_000),
+
+  // Reverse proxies in front of the API (Caddy = 1). Lets req.ip be the fan's address, for per-IP rate limits.
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
 });
 
 /**
@@ -78,6 +81,7 @@ export abstract class AppConfig {
   declare readonly env: 'development' | 'test' | 'production';
   declare readonly port: number;
   declare readonly webOrigins: string[];
+  declare readonly trustProxy: number;
   declare readonly databaseUrl: string;
   declare readonly redisUrl: string;
   declare readonly jwt: { secret: string; ttl: string };
@@ -128,6 +132,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     env: e.NODE_ENV,
     port: e.PORT,
     webOrigins: e.WEB_ORIGIN.split(',').map((o) => o.trim()),
+    trustProxy: e.TRUST_PROXY,
     databaseUrl: e.DATABASE_URL,
     redisUrl: e.REDIS_URL,
     jwt: { secret: e.JWT_SECRET, ttl: e.JWT_TTL },

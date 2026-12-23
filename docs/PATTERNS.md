@@ -22,6 +22,7 @@ Quick index:
 | A12 | Grounded generation + output guard | Ask the match |
 | A13 | Command message | admin `/simulate` → Worker |
 | A14 | In-memory ring buffer of recent events | reconnect replay without hitting Postgres |
+| A15 | Deterministic fast path before the LLM | Ask the match: common questions answered by code |
 
 ---
 
@@ -610,6 +611,57 @@ async ballsAfter(matchId: string, since: number, limit: number) {
 
 **Trade-off.** ~500 × ~450 bytes ≈ 225 KB per match per instance, and a fresh instance starts empty (falls back to the
 DB until it has seen some balls).
+
+---
+
+## A15. Deterministic fast path before the LLM
+
+**Problem.** Most fan questions are the same handful: "what's the score?", "who is the top scorer?", "required rate?".
+Sending each one to the LLM costs quota (Groq free: 100 requests/day for every AI feature), fails when the provider is
+down or rate limited (the fan gets a 503), and has a known accuracy hole: the number check (A12) proves a number
+*exists* in the facts, not that it belongs to the player the model attached it to.
+
+**Why here.** The fact sheet already has every answer to those questions, computed by code. Reading the right field is
+more reliable than asking a model to copy it, so code answers what it recognises and the LLM handles the long tail.
+The rules are conservative: anything about the future, another match, a specific over, or a comparison falls through
+to the LLM, which answers from the facts or refuses, guarded as before.
+
+```ts
+const FALL_THROUGH = /\b(will|predict|career|season|average|why|compare|than|\d+(st|nd|rd|th) over|...)\b/;
+
+export function directAnswer(question: string, sheet: FactSheet, roster: readonly string[]): string | null {
+  const q = normalize(question);
+  if (!sheet.asOf || FALL_THROUGH.test(q)) return null;
+  for (const rule of RULES) {          // first match answers (player → top scorer → best bowler → ... → score)
+    const answer = rule(q, sheet, roster);
+    if (answer) return answer;
+  }
+  return null;                         // not recognised → LLM path
+}
+
+// one rule: reads the leaders section the FactSheetBuilder already computed (ties included)
+(q, sheet) => {
+  if (!/\b(top|highest|leading) ?scorer\b|\bmost runs\b/.test(q)) return null;
+  const top = sheet.leaders?.topScorers;
+  if (!top) return 'Nobody has scored a run yet.';
+  return top.names.length === 1 ? `${top.names[0]} is the top scorer with ${top.runs} runs.` : /* ties */ ...;
+}
+
+// AskService.ask
+const direct = directAnswer(question, sheet, ROSTER);
+if (direct) return { answer: direct, refused: false, asOf, source: 'data' };   // no LLM, no rate limit
+// ...else rate limit → LLM → grounding guard (A12)
+```
+
+**In the code:** `modules/ai/ask/direct-answers.ts`, `ask.service.ts`. Tests: `direct-answers.spec.ts` (exact answers,
+"a player question uses that player's own line", what falls through, and a property test: at every 7th ball of 5 whole
+simulated matches, every direct answer passes the same grounding check as LLM answers); `ai.e2e-spec.ts` (*common
+questions are still answered when the LLM is down*).
+
+**Trade-off.** Regex intent matching is brittle: a phrasing it doesn't recognise goes to the LLM (more quota, still
+correct). A phrasing it *mis*-recognises would get the wrong section, which is why the rules are narrow and the
+fall-through list is broad. `source: 'data' | 'ai'` in the response tells the UI (and the walkthrough) which path
+answered.
 
 ---
 

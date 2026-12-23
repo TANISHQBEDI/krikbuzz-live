@@ -2,7 +2,7 @@ import { applyDecorators, createParamDecorator, type ExecutionContext, UseGuards
 import type { Role } from '@krikbuzz/shared';
 import type { AuthUser } from './auth.types.js';
 import type { AuthenticatedRequest } from './jwt-auth.guard.js';
-import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { JwtAuthGuard, OptionalJwtAuthGuard } from './jwt-auth.guard.js';
 import { Roles, RolesGuard } from './roles.guard.js';
 
 /**
@@ -11,6 +11,11 @@ import { Roles, RolesGuard } from './roles.guard.js';
  */
 export function Auth(...roles: Role[]) {
   return applyDecorators(Roles(roles), UseGuards(JwtAuthGuard, RolesGuard));
+}
+
+/** Signed-in or anonymous: `@CurrentUser()` is then `AuthUser | undefined`. An invalid token is still a 401. */
+export function OptionalAuth() {
+  return UseGuards(OptionalJwtAuthGuard);
 }
 
 /** Injects the signed-in user: `create(@CurrentUser() user: AuthUser)`. */

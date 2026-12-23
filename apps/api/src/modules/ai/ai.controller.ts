@@ -1,7 +1,7 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Ip, NotFoundException, Param, Post } from '@nestjs/common';
 import type { AskResponse, SummariesResponse } from '@krikbuzz/shared';
 import { PrismaService } from '../../infra/prisma/prisma.service.js';
-import { Auth, CurrentUser } from '../auth/auth.decorators.js';
+import { CurrentUser, OptionalAuth } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { type AskDto, AskSchema } from './ask/ask.schemas.js';
 import { AskService } from './ask/ask.service.js';
@@ -13,16 +13,21 @@ export class AiController {
     private readonly prisma: PrismaService,
   ) {}
 
-  /** 200 { answer, refused, asOf } (refusals are 200 too) — 400, 401, 404, 429 + Retry-After, 503 ai_unavailable. */
+  /**
+   * 200 { answer, refused, asOf, source } (refusals are 200 too) — 400, 401 (bad token), 404, 429 + Retry-After,
+   * 503 ai_unavailable. Open to anonymous fans (the spec's contract shows no token); LLM questions are rate-limited
+   * per user, or per IP when anonymous.
+   */
   @Post('ask')
   @HttpCode(200)
-  @Auth()
+  @OptionalAuth()
   ask(
     @Param('id') matchId: string,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: AuthUser | undefined,
+    @Ip() ip: string,
     @Body({ schema: AskSchema }) dto: AskDto,
   ): Promise<AskResponse> {
-    return this.askService.ask(user.id, matchId, dto.question);
+    return this.askService.ask({ userId: user?.id, ip }, matchId, dto.question);
   }
 
   /** AI innings summaries (G2) of the match's current loop. */

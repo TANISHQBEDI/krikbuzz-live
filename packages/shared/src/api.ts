@@ -67,6 +67,8 @@ export interface AskResponse {
   refused: boolean;
   /** The ball the answer is based on; null before the first ball. */
   asOf: { seq: number; innings: number; overs: string } | null;
+  /** 'data' = answered by code straight from the match data; 'ai' = phrased by the LLM and checked by code. */
+  source: 'data' | 'ai';
 }
 
 export interface InningsSummaryView {

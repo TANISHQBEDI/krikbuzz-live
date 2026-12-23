@@ -91,23 +91,47 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
   });
 
   describe('POST /api/matches/:id/ask', () => {
-    it('answers from the stored data: "who is the top scorer?"', async () => {
+    it('answers from the stored data: "who is the top scorer?" (fast path: code, no LLM, no login)', async () => {
       const m = await newMatch();
       await m.bowl(20);
-      askReply = (req) => {
-        const top = factsOf(req).leaders!.topScorers!;
-        return `${top.names.join(' and ')} with ${top.runs} runs.`;
-      };
-      const fan = await signupFan(app);
-      const res = await ask(fan.token, m.id, { question: 'Who is the top scorer?' }).expect(200);
+      scripted.calls.length = 0;
+      const res = await ask(undefined, m.id, { question: 'Who is the top scorer?' }).expect(200);
 
       const balls = await prisma.ball.findMany({ where: { matchId: m.id } });
       const runsBy = new Map<string, number>();
       for (const b of balls) runsBy.set(b.batter, (runsBy.get(b.batter) ?? 0) + b.runsBat);
       const best = Math.max(...runsBy.values());
-      expect(res.body.refused).toBe(false);
+      const leaders = [...runsBy].filter(([, r]) => r === best).map(([name]) => name);
+      expect(res.body).toMatchObject({ refused: false, source: 'data' });
       expect(res.body.answer).toContain(`${best} runs`);
+      for (const name of leaders) expect(res.body.answer).toContain(name);
       expect(res.body.asOf).toMatchObject({ seq: 20, innings: 1 });
+      expect(scripted.calls.filter((c) => c.purpose === 'ask')).toHaveLength(0);
+    });
+
+    it('common questions are still answered when the LLM is down', async () => {
+      const m = await newMatch();
+      await m.bowl(8);
+      askReply = () => {
+        throw new LlmUnavailableError('down');
+      };
+      const res = await ask(undefined, m.id, { question: "What's the score?" }).expect(200);
+      const last = await prisma.ball.findFirst({ where: { matchId: m.id }, orderBy: { seq: 'desc' } });
+      const score = last!.scoreAfter as { runs: number; wickets: number; overs: string };
+      expect(res.body.answer).toContain(`${score.runs}/${score.wickets} in ${score.overs} overs`);
+    });
+
+    it('other questions go to the LLM, which phrases an answer from the facts', async () => {
+      const m = await newMatch();
+      await m.bowl(20);
+      askReply = (req) => {
+        const top = factsOf(req).leaders!.topScorers!;
+        return `${top.names.join(' and ')} leads the way with ${top.runs} runs.`;
+      };
+      const fan = await signupFan(app);
+      const res = await ask(fan.token, m.id, { question: 'How is the batting going?' }).expect(200);
+      expect(res.body).toMatchObject({ refused: false, source: 'ai' });
+      expect(res.body.answer).toMatch(/leads the way with \d+ runs/);
     });
 
     it('never lets an invented number through: ungrounded answer → refusal', async () => {
@@ -115,7 +139,7 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
       await m.bowl(10);
       askReply = (req) => `${factsOf(req).leaders!.topScorers!.names[0]} has 187 runs.`;
       const fan = await signupFan(app);
-      const res = await ask(fan.token, m.id, { question: 'Who is the top scorer?' }).expect(200);
+      const res = await ask(fan.token, m.id, { question: 'How is the batting going?' }).expect(200);
       expect(res.body).toMatchObject({ answer: REFUSAL, refused: true });
     });
 
@@ -133,7 +157,12 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
       askReply = () => 'REFUSAL';
       const fan = await signupFan(app);
       const res = await ask(fan.token, m.id, { question: 'Who will win the World Cup?' }).expect(200);
-      expect(res.body).toEqual({ answer: REFUSAL, refused: true, asOf: expect.objectContaining({ seq: 3 }) });
+      expect(res.body).toEqual({
+        answer: REFUSAL,
+        refused: true,
+        asOf: expect.objectContaining({ seq: 3 }),
+        source: 'ai',
+      });
     });
 
     it('sends the fact sheet and the question as fenced data', async () => {
@@ -160,20 +189,36 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
       );
     });
 
-    it('400 / 401 / 404, and 429 after the per-minute limit', async () => {
+    it('400 / 401 for a bad token (never silently anonymous) / 404, and 429 after the per-minute limit', async () => {
       const m = await newMatch();
       askReply = () => 'REFUSAL';
       const fan = await signupFan(app);
       for (const body of [{}, { question: '  ' }, { question: 'x'.repeat(301) }, { question: 'hi', x: 1 }]) {
         await ask(fan.token, m.id, body).expect(400);
       }
-      await ask(undefined, m.id, { question: 'Score?' }).expect(401);
+      await ask('not.a.token', m.id, { question: 'Score?' }).expect(401);
       await ask(fan.token, 'nope', { question: 'Score?' }).expect(404);
 
       const limit = app.get(AppConfig).llm.askLimitPerMin;
       for (let i = 0; i < limit; i++) await ask(fan.token, m.id, { question: `q${i}` }).expect(200);
       const res = await ask(fan.token, m.id, { question: 'one more' }).expect(429);
       expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+    });
+
+    it('anonymous fans: allowed, LLM questions limited per IP; fast-path answers are never limited', async () => {
+      const m = await newMatch();
+      await m.bowl(4);
+      askReply = () => 'REFUSAL';
+      await app.get(RedisService).del('rl:ask:ip:127.0.0.1', 'rl:ask:ip:::ffff:127.0.0.1', 'rl:ask:ip:::1');
+      const limit = app.get(AppConfig).llm.askLimitPerMin;
+      for (let i = 0; i < limit; i++) await ask(undefined, m.id, { question: `anon q${i}` }).expect(200);
+      await ask(undefined, m.id, { question: 'anon one more' }).expect(429);
+      // the same IP can still get common answers (no LLM), and a signed-in fan has their own limit
+      expect(
+        (await ask(undefined, m.id, { question: 'Who is the top scorer?' }).expect(200)).body.source,
+      ).toBe('data');
+      const fan = await signupFan(app);
+      await ask(fan.token, m.id, { question: 'signed-in question' }).expect(200);
     });
   });
 

@@ -24,3 +24,18 @@ export class JwtAuthGuard implements CanActivate {
     }
   }
 }
+
+/**
+ * Like JwtAuthGuard, but a request without a token is let through anonymously (`request.user` stays undefined).
+ * A token that is present but invalid is still a 401: a bad token never silently becomes "anonymous".
+ */
+@Injectable()
+export class OptionalJwtAuthGuard implements CanActivate {
+  constructor(private readonly required: JwtAuthGuard) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (!req.headers.authorization) return true;
+    return this.required.canActivate(ctx);
+  }
+}

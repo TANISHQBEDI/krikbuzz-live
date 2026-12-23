@@ -698,11 +698,16 @@ for (const innings of todo) {
 
 **In the code:** `modules/ai/commentary/batch-commentator.ts`, `commentary-warmer.ts` (runs in the background at
 Worker boot; `COMMENTARY_WARMUP`, `COMMENTARY_WARMUP_GAP_MS`). Tests: `commentary-warmer.spec.ts` (one call per
-innings, paced; idempotent second boot makes no call; guard-rejected lines get a second pass; a 429 waits and retries).
+innings, paced; idempotent second boot makes no call; guard-rejected lines get a second pass; a 429 waits and retries;
+still 429 after 3 tries = quota spent → the run stops and the next boot resumes).
 
 **Trade-off.** The same delivery always gets the same line, so a fan watching for hours sees lines repeat (the whole
 demo repeats every ~24 minutes anyway). A ball the warm-up hasn't reached yet, or one created by admin `simulate`,
-uses the live path: budgeted per-ball LLM call, else template. With real (unscripted) matches this pattern doesn't
+uses the live path: budgeted per-ball LLM call, else template. The warm-up costs ~20 calls, a fifth of Groq's free
+day, and while it runs it competes with live features for the per-minute limit (measured: some innings summaries fell
+back to the deterministic one). Seen live: run on a day whose quota was mostly spent on testing, it wrote 241 of 560
+lines, then hit the daily cap and stopped; the next boot finishes the rest. A deployment can skip the warm-up entirely by
+copying the `commentary_cache` table from a warmed database. With real (unscripted) matches this pattern doesn't
 apply as-is; the per-ball pipeline with its budget is what would scale with a paid tier.
 
 ---

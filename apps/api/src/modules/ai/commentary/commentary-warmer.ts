@@ -24,12 +24,16 @@ export interface WarmerOptions {
 }
 
 export interface WarmReport {
+  /** True when the run stopped early because the provider kept rate limiting (quota spent): next boot resumes. */
+  stoppedOnQuota: boolean;
   deliveries: number;
   alreadyCached: number;
   written: number;
   missing: number;
   calls: number;
 }
+
+class QuotaExhausted extends Error {}
 
 interface Pending {
   key: string;
@@ -64,7 +68,8 @@ export class CommentaryWarmer implements OnApplicationBootstrap, OnModuleDestroy
       (r) =>
         this.log.log(
           `Commentary warm-up done: ${r.deliveries} deliveries, ${r.alreadyCached} already cached, ` +
-            `${r.written} written in ${r.calls} calls, ${r.missing} left to the live path`,
+            `${r.written} written in ${r.calls} calls, ${r.missing} left to the live path` +
+            (r.stoppedOnQuota ? ' (stopped: provider quota spent; the next boot resumes)' : ''),
         ),
       (e: unknown) => this.log.warn(`Commentary warm-up stopped: ${(e as Error).message}`),
     );
@@ -76,7 +81,14 @@ export class CommentaryWarmer implements OnApplicationBootstrap, OnModuleDestroy
 
   async run(): Promise<WarmReport> {
     const innings = await this.inningsInOrder();
-    const report: WarmReport = { deliveries: 0, alreadyCached: 0, written: 0, missing: 0, calls: 0 };
+    const report: WarmReport = {
+      stoppedOnQuota: false,
+      deliveries: 0,
+      alreadyCached: 0,
+      written: 0,
+      missing: 0,
+      calls: 0,
+    };
     report.deliveries = innings.reduce((n, inn) => n + inn.length, 0);
 
     // Pass 1: every innings, in the order the simulator will bowl them. Pass 2: whatever the guard rejected.
@@ -87,28 +99,46 @@ export class CommentaryWarmer implements OnApplicationBootstrap, OnModuleDestroy
       const missing = inn.filter((p) => !have.has(p.key));
       if (missing.length) todo.push(missing);
     }
-    for (let pass = 1; pass <= 2 && todo.length && !this.stopped; pass++) {
-      const retry: Pending[] = [];
-      for (const group of todo) {
-        for (const chunk of chunks(group, this.opts.maxBatch ?? 36)) {
-          if (this.stopped) break;
-          const lines = await this.call(chunk, report);
-          for (const [i, line] of lines.entries()) {
-            if (line === null) retry.push(chunk[i]!);
-            else {
-              await this.store.set(chunk[i]!.key, line);
-              report.written++;
+    try {
+      for (let pass = 1; pass <= 2 && todo.length && !this.stopped; pass++) {
+        const retry: Pending[] = [];
+        for (const [g, group] of todo.entries()) {
+          for (const [c, chunk] of chunks(group, this.opts.maxBatch ?? 36).entries()) {
+            if (this.stopped) break;
+            let lines: Array<string | null>;
+            try {
+              lines = await this.call(chunk, report);
+            } catch (e) {
+              if (!(e instanceof QuotaExhausted)) throw e;
+              // everything not written yet stays missing
+              const rest = [...group.slice(c * (this.opts.maxBatch ?? 36)), ...todo.slice(g + 1).flat()];
+              todo = [[...retry, ...rest]];
+              report.stoppedOnQuota = true;
+              throw e;
+            }
+            for (const [i, line] of lines.entries()) {
+              if (line === null) retry.push(chunk[i]!);
+              else {
+                await this.store.set(chunk[i]!.key, line);
+                report.written++;
+              }
             }
           }
         }
+        todo = retry.length ? [retry] : [];
       }
-      todo = retry.length ? [retry] : [];
+    } catch (e) {
+      if (!(e instanceof QuotaExhausted)) throw e;
     }
     report.missing = todo.reduce((n, g) => n + g.length, 0);
     return report;
   }
 
-  /** One LLM call, paced; a 429 waits and retries (3 tries), any other failure leaves the chunk to pass 2. */
+  /**
+   * One LLM call, paced. A 429 waits and retries (3 tries); still 429 → the quota is spent for now, so the whole run
+   * stops (`QuotaExhausted`) instead of retrying every remaining innings: the next boot resumes. Any other failure
+   * leaves the chunk to pass 2.
+   */
   private async call(chunk: Pending[], report: WarmReport): Promise<Array<string | null>> {
     for (let attempt = 1; ; attempt++) {
       if (report.calls > 0) await this.sleep(this.opts.gapMs);
@@ -116,7 +146,8 @@ export class CommentaryWarmer implements OnApplicationBootstrap, OnModuleDestroy
       try {
         return await this.batch.comment(chunk.map((p) => p.facts));
       } catch (e) {
-        if (e instanceof LlmRateLimitedError && attempt < 3) {
+        if (e instanceof LlmRateLimitedError) {
+          if (attempt >= 3) throw new QuotaExhausted();
           await this.sleep(this.opts.rateLimitWaitMs ?? 60_000);
           continue;
         }

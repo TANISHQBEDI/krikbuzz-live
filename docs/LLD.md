@@ -581,7 +581,8 @@ Warm-up [A16]: `CommentaryWarmer` (Worker, background at boot, off with the fake
 runs `MatchEngine.start(cfg, cycle)` for the `lcm(scriptCount, 2)` distinct matches starting at the current loop,
 groups `ballFacts` by innings, skips keys already cached (`existing(keys)`), and sends each innings to
 `BatchCommentator` (one JSON call, ≤ 36 deliveries; each line `checkCommentary`-ed) with `COMMENTARY_WARMUP_GAP_MS`
-(60 s) between calls; 429 → wait 60 s, retry ×3; rejected lines get one more pass. Lines go into the same cache.
+(60 s) between calls; 429 → wait 60 s, retry ×3, then stop the run (quota spent; next boot resumes); rejected lines
+get one more pass. Lines go into the same cache.
 
 - `BallFacts` (`domain/commentary/ball-facts.ts`): ball "3.4", innings, batting team, bowler, batter, non-striker, runs
   off bat, extras + type, wicket, score/overs after, target. Cache key = sha256 of the facts JSON.

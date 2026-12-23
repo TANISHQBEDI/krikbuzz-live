@@ -120,6 +120,25 @@ describe('CommentaryWarmer', () => {
     expect(r.calls).toBe(6); // 429 + empty + 3 innings + 1 retry pass
   });
 
+  it('stops when the quota is spent (still 429 after 3 tries) and resumes on the next boot', async () => {
+    let limited = true;
+    const store = new MemoryStore();
+    const first = setup((req) => {
+      if (first.llm.calls.length > 1 && limited) throw new LlmRateLimitedError('daily quota');
+      return goodModel(req);
+    }, store);
+    const r1 = await first.warmer.run();
+    expect(r1.stoppedOnQuota).toBe(true);
+    expect(r1.calls).toBe(4); // 1 innings written, then 3 rate-limited tries, then stop (not 3 tries per innings)
+    expect(r1.written + r1.missing).toBe(r1.deliveries);
+    expect(r1.missing).toBeGreaterThan(0);
+
+    limited = false;
+    const r2 = await setup(goodModel, store).warmer.run();
+    expect(r2).toMatchObject({ stoppedOnQuota: false, missing: 0, alreadyCached: r1.written });
+    expect(r2.written).toBe(r1.missing);
+  });
+
   it('does nothing when disabled (fake provider or COMMENTARY_WARMUP=false)', async () => {
     const llm = new FakeLlmClient({ commentary: goodModel });
     const warmer = new CommentaryWarmer(new BatchCommentator(llm, ROSTER), new MemoryStore(), {

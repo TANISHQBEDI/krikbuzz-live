@@ -22,23 +22,31 @@ export class ChatService {
   ) {}
 
   /**
-   * HLD §8.4: rate limit → moderation → store → publish. The limit runs first and counts blocked messages too,
-   * so a spammer can't use moderation to burn the LLM quota.
+   * HLD §8.4: rate limits → moderation → store → publish.
+   * The spec's limit (5 messages / 10 s) counts messages that were posted: a slot is taken first (so concurrent
+   * requests can't overshoot) and given back if moderation blocks the message. Moderation attempts have their own,
+   * looser cap (2× the chat limit), so a spammer still can't use blocked messages to burn the LLM quota.
    */
   async post(userId: string, matchId: string, text: string): Promise<ChatMessageEvent> {
     await this.requireMatch(matchId);
 
     const { limit, windowMs } = this.config.chat;
-    const rate = await this.limiter.tryAcquire(`chat:${matchId}:${userId}`, limit, windowMs);
-    if (!rate.allowed) {
-      throw new RateLimitedException(
-        rate.retryAfterMs,
+    const tooFast = (retryAfterMs: number) =>
+      new RateLimitedException(
+        retryAfterMs,
         `You can send ${limit} messages every ${windowMs / 1000} seconds.`,
       );
-    }
+
+    const attempts = await this.limiter.tryAcquire(`chatmod:${matchId}:${userId}`, limit * 2, windowMs);
+    if (!attempts.allowed) throw tooFast(attempts.retryAfterMs);
+
+    const key = `chat:${matchId}:${userId}`;
+    const rate = await this.limiter.tryAcquire(key, limit, windowMs);
+    if (!rate.allowed) throw tooFast(rate.retryAfterMs);
 
     const verdict = await this.moderation.check(text);
     if (!verdict.allowed) {
+      await this.limiter.release(key, rate.slot!);
       this.log.log(`Blocked chat from ${userId} by ${verdict.by} (${verdict.reason})`); // never log the text itself
       throw new UnprocessableEntityException({
         error: 'blocked_by_moderation',

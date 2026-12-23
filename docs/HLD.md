@@ -311,8 +311,9 @@ Bucket rules: `0-5`, `6-10`, `11+` on total runs in the over (bat + extras). "Ne
 
 ### 8.4 Chat message
 
-Auth → **rate limit** (Redis, 5 per rolling 10 s per user per match, else `429`) → **moderation** (local blocklist,
-then LLM classifier; abusive → `422`) → insert → publish `chat` → every instance fans out.
+Auth → **rate limit** (Redis, 5 posted messages per rolling 10 s per user per match, else `429`) → **moderation** (local
+blocklist, then LLM classifier; abusive → `422`, and the slot is given back) → insert → publish `chat` → every instance
+fans out. Moderation attempts have their own cap (10 per 10 s) so blocked spam can't burn the LLM quota.
 If the LLM is down, the blocklist still runs and the message is allowed (fail-open on availability, documented).
 
 ### 8.5 Ask the match

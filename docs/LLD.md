@@ -504,9 +504,11 @@ POST /api/matches/:id/chat { text }
   @Auth()                                           no/invalid token → 401
   → ValidationPipe: control chars stripped, trimmed, 1..280 chars, no extra fields → else 400
   → match exists                                    → else 404
+  → SlidingWindowLimiter.tryAcquire(`chatmod:${matchId}:${userId}`, 10, 10 s)   moderation attempts (2× limit)
   → SlidingWindowLimiter.tryAcquire(`chat:${matchId}:${userId}`, 5, 10 s)
                                                     false → 429 { error: 'rate_limited' } + Retry-After (s)   [A9]
-  → ModerationPipeline.check(text)                  blocked → 422 { error: 'blocked_by_moderation' }
+  → ModerationPipeline.check(text)                  blocked → release the chat slot (it was never posted),
+                                                    422 { error: 'blocked_by_moderation' }
                                                     (the log records who and which moderator, never the text)
   → insert ChatMessage
   → publisher.publish(matchId, { type: 'chat', id, user: name, text, at })   → every API instance → every fan

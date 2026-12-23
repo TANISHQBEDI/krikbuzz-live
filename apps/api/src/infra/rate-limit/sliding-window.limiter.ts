@@ -22,6 +22,8 @@ export interface RateDecision {
   allowed: boolean;
   /** When not allowed: milliseconds until a slot frees up. */
   retryAfterMs: number;
+  /** When allowed: the slot taken, for `release` (an attempt that turned out not to count). */
+  slot?: string;
 }
 
 @Injectable()
@@ -30,6 +32,7 @@ export class SlidingWindowLimiter {
 
   /** Shared by every API instance: the window lives in Redis, not in process memory. */
   async tryAcquire(key: string, limit: number, windowMs: number): Promise<RateDecision> {
+    const slot = randomUUID();
     const [allowed, retryAfterMs] = (await this.redis.eval(
       SCRIPT,
       1,
@@ -37,8 +40,15 @@ export class SlidingWindowLimiter {
       Date.now(),
       windowMs,
       limit,
-      randomUUID(),
+      slot,
     )) as [number, number];
-    return { allowed: allowed === 1, retryAfterMs: Math.max(0, retryAfterMs) };
+    return allowed === 1
+      ? { allowed: true, retryAfterMs: 0, slot }
+      : { allowed: false, retryAfterMs: Math.max(0, retryAfterMs) };
+  }
+
+  /** Gives a slot back, e.g. for a chat message that moderation blocked (it was never posted). */
+  async release(key: string, slot: string): Promise<void> {
+    await this.redis.zrem(`rl:${key}`, slot);
   }
 }

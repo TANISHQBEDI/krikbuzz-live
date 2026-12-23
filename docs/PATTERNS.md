@@ -386,8 +386,10 @@ leaves the window → `Retry-After`, set by `common/rate-limited.exception.ts` +
 `modules/chat/chat.service.ts`. Tests: *the 6th message gets 429 with Retry-After, even when spread across both
 instances*; *8 at once → exactly 5 accepted* (the Lua script is atomic); *the window slides*.
 
-**Trade-off.** One Redis round-trip (~1 ms) per chat message. Attempts rejected with 429 don't count. Messages blocked
-by moderation *do* count: the limit runs before moderation, so a spammer can't use blocked messages to burn LLM quota.
+**Trade-off.** One Redis round-trip (~1 ms) per chat message. Attempts rejected with 429 don't count. The "5 per 10 s"
+counts *posted* messages: the slot is taken before moderation (so concurrent requests can't overshoot) and given back
+with `release(key, slot)` (`ZREM`) if moderation blocks the message. A second window, `chatmod:` at 2× the limit, caps
+moderation attempts, so a spammer still can't use blocked messages to burn LLM quota.
 
 ---
 

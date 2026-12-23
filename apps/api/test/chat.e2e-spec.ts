@@ -136,9 +136,16 @@ describe('Fan chat (contract)', () => {
       }
     });
 
-    it('blocked messages still count toward the rate limit (spam cannot burn the LLM quota)', async () => {
+    it('a blocked message does not use one of the 5 posting slots', async () => {
       const fan = await signupFan(appA);
-      for (let i = 0; i < 5; i++) await post(appA, fan.token, { text: 'you bastard' }).expect(422);
+      await post(appA, fan.token, { text: 'you bastard' }).expect(422);
+      for (let i = 1; i <= 5; i++) await post(appA, fan.token, { text: `clean ${i}` }).expect(201);
+      await post(appA, fan.token, { text: 'clean 6' }).expect(429);
+    });
+
+    it('moderation attempts are capped at 2× the limit (spam cannot burn the LLM quota)', async () => {
+      const fan = await signupFan(appA);
+      for (let i = 0; i < 10; i++) await post(appA, fan.token, { text: 'you bastard' }).expect(422);
       await post(appA, fan.token, { text: 'sorry, nice shot' }).expect(429);
     });
 

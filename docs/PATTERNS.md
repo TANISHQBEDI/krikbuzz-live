@@ -2,7 +2,7 @@
 
 Every design pattern we use in Krikbuzz Live, with: **the problem it solves**, **why we use it here**, a **small
 TypeScript example** (NestJS / Prisma / ioredis / ws), and the **trade-off**. Part A is architecture-level (from the
-HLD). Part B is low-level / GoF patterns (from the LLD).
+HLD). Part B is low-level / GoF patterns (from the LLD). Part C is the web client (Next.js + shadcn/ui).
 
 Quick index:
 
@@ -24,6 +24,10 @@ Quick index:
 | A14 | In-memory ring buffer of recent events | reconnect replay without hitting Postgres |
 | A15 | Deterministic fast path before the LLM | Ask the match: common questions answered by code |
 | A16 | Precompute + batch (cache warm-up) | AI commentary for every scripted delivery, ~20 LLM calls in total |
+| C1 | Reducer as a client-side projection | `feedReducer`: every socket message → match state |
+| C2 | Resume from a cursor, reconnect with backoff + jitter | `useMatchFeed`: `since=<last seq>` after any drop |
+| C3 | Derive state, don't sync it | prediction pick resets per over; screen-reader baseline |
+| C4 | Network-first service worker + last-known-good copy | offline scorecard (PWA bonus) |
 
 ---
 
@@ -1149,3 +1153,128 @@ const moduleRef = await Test.createTestingModule({ imports: [ChatModule] })
 ```
 
 **Trade-off.** "Magic" wiring can confuse beginners; keep modules small and providers explicit.
+
+---
+
+# Part C — Web client
+
+## C1. Reducer as a client-side projection
+
+**Problem.** The socket sends seven kinds of message (ball, commentary, over result, leaderboard, chat, summary, match
+state), REST loads history, and a reconnect replays balls the page may already hold. Handling each in its own
+`useState` scatters the rules ("drop a ball I already have", "commentary can arrive before its ball") across
+components, and they can't be tested without a browser.
+
+**Why here.** One pure function `(state, message) → state` owns them all: the same idea as the server's projection
+(A3), so the UI files what the server sent and never computes cricket. Pure means Vitest tests it with plain objects.
+
+```ts
+export function feedReducer(state: FeedState, action: FeedAction): FeedState {
+  switch (action.type) {
+    case 'ball':
+    case 'history':      return addBalls(state, action.type === 'ball' ? [action] : action.balls);
+    case 'commentary':   return attachOrHold(state, action);     // held in pendingCommentary if the ball isn't here yet
+    case 'chat':         return addChat(state, [action]);        // dedupe by id: the sender gets it twice
+    case 'leaderboard':  return { ...state, leaderboard: action.top };
+    // ...
+  }
+}
+
+function addBalls(state, incoming) {
+  const fresh = incoming.filter((b) => b.seq > state.lastSeq);  // replay overlap → dropped
+  if (fresh.length === 0) return state;                          // same object → React skips the render
+  // ...append in seq order; a ball from innings 1 after innings 2 = the demo looped → start a fresh match
+}
+
+// component
+const [state, dispatch] = useReducer(feedReducer, initialFeed);
+ws.onmessage = (ev) => dispatch(JSON.parse(ev.data));
+```
+
+**In the code:** `apps/web/lib/feed-reducer.ts`, tests in `feed-reducer.test.ts` (dedupe, history + live merge with no
+gaps, commentary before its ball, match loop, chat dedupe).
+
+**Trade-off.** Every message copies the state object (cheap here: at most 400 balls and 200 chat lines are kept).
+
+## C2. Resume from a cursor, reconnect with backoff + jitter
+
+**Problem.** Phones lose signal in lifts and tunnels. A client that reconnects "live only" silently misses balls; a
+client that reconnects instantly, in a loop, hammers a server that is restarting, and 100k of them reconnecting in the
+same millisecond is a self-inflicted DDoS.
+
+**Why here.** The client remembers the last `seq` it holds and reconnects with `since=<seq>`: the server replays every
+missed ball in order before live ones (A5), and the reducer (C1) drops any overlap. Retries back off exponentially with
+random jitter so a fleet of phones spreads out. It also reconnects at once when the browser says it is back online or
+the tab becomes visible again.
+
+```ts
+export function backoffMs(attempt: number, random = Math.random): number {
+  const base = Math.min(10_000, 500 * 2 ** attempt);   // 0.5 s, 1 s, 2 s … 10 s
+  return Math.round(base * (1 + random() * 0.5));       // + 0–50 % jitter
+}
+
+const connect = () => {
+  const since = lastSeq.current > 0 ? `&since=${lastSeq.current}` : '';
+  const ws = new WebSocket(wsUrl(`/ws?matchId=${id}${since}`));
+  ws.onopen = () => { attempt = 0; setStatus('live'); };
+  ws.onclose = () => { setStatus('reconnecting'); timer = setTimeout(connect, backoffMs(attempt++)); };
+};
+window.addEventListener('online', reconnectNow);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && reconnectNow());
+```
+
+**In the code:** `apps/web/lib/use-match-feed.ts`; `backoffMs` is unit-tested in `ball-format.test.ts`. Checked by
+hand: with the API stopped for 8 s, the page shows "Reconnecting…", then catches up with every ball bowled meanwhile.
+
+**Trade-off.** Jitter makes the worst-case wait up to 15 s; the `online`/`visibilitychange` shortcuts cover the common
+case (signal comes back) without waiting.
+
+## C3. Derive state, don't sync it
+
+**Problem.** "Reset the chosen bucket when the next over opens" is tempting to write as
+`useEffect(() => setPick(''), [over])`. That renders twice (once with the stale pick, once without), can flash the old
+choice, and the React lint rules flag it (`react-hooks/set-state-in-effect`).
+
+**Why here.** Store the value together with what it belongs to, and derive the visible value during render. When the
+over changes, the stored pick simply no longer applies: no effect, no extra render.
+
+```ts
+const targetKey = `${cycle}:${target.innings}:${target.over}`;
+const [picked, setPicked] = useState({ key: '', bucket: '' as Bucket | '' });
+const pick = picked.key === targetKey ? picked.bucket : '';          // derived: resets itself for the next over
+const setPick = (bucket: Bucket | '') => setPicked({ key: targetKey, bucket });
+```
+
+**In the code:** `components/match/predict-panel.tsx` (pick and error per over), `ball-announcer.tsx` (the first ball
+seen after loading is the baseline: history is not read aloud, only balls that land while the fan is there).
+
+**Trade-off.** The stored value outlives its use until the next change; harmless for a few bytes.
+
+## C4. Network-first service worker + last-known-good copy
+
+**Problem.** The bonus asks for a scorecard that works offline. Caching API responses in a service worker risks
+showing a stale score as if it were live, the worst bug a live-score app can have.
+
+**Why here.** Two separate pieces. The service worker caches only the app itself: pages network-first (online fans
+always get the latest build), hashed `/_next/static` files cache-first. It never touches `/api` or `/ws`. The page saves
+the last scorecard it fetched in `localStorage`; when the server can't be reached it shows that copy **labelled** as
+offline ("after 3.4 overs"), and the live feed takes over again as soon as the socket reconnects.
+
+```js
+// public/sw.js
+if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws')) return;   // live data: never cached
+if (req.mode === 'navigate')
+  event.respondWith(fetch(req).then(saveCopy).catch(() => caches.match(req)));     // network first
+
+// use-scorecard.ts
+api.scorecard(id).then(
+  (sheet) => { setState({ sheet, offline: false }); localStorage.setItem(key, JSON.stringify(sheet)); },
+  () => setState((s) => { const sheet = s.sheet ?? savedCopy(id); return { sheet, offline: sheet !== null }; }),
+);
+```
+
+**In the code:** `apps/web/public/sw.js`, `components/service-worker.tsx` (registers it in production builds only),
+`lib/use-scorecard.ts`, the offline notes in `scoreboard.tsx` and `scorecard-view.tsx`, `app/manifest.ts`.
+
+**Trade-off.** Offline shows only what this device last saw; a fan who never opened the match has nothing to show.
+

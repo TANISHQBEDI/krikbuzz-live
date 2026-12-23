@@ -43,7 +43,7 @@ Postgres/MongoDB, ws/Socket.IO, Redis). We pick the most in-demand combination: 
 | Background jobs | In-process queue + Nest event emitter in the Worker | Commentary jobs are worthless after 5 s, so a durable queue (BullMQ) buys nothing; a boot catch-up covers restarts (decision 13). |
 | Auth | `@nestjs/jwt` (HS256) + **scrypt** (Node built-in), `JwtAuthGuard` + `RolesGuard` behind one `@Auth('admin')` decorator | Role from DB, never from the request body. |
 | LLM | **Any OpenAI-compatible provider** (Groq, OpenRouter, Gemini, OpenAI, Ollama…) via plain `fetch`, behind an `LlmClient` interface; chosen by config | No vendor SDK, no lock-in: switching provider is an env change. A non-compatible provider = one new adapter class. |
-| Web | **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4**, PWA via Serwist | Live widgets are client components; scorecard shell can be cached offline. |
+| Web | **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui** (Radix), hand-written service worker for the PWA | Live widgets are client components; shadcn gives accessible, mobile-friendly primitives we own and restyle; the scorecard opens offline. |
 | Tests | **Vitest** (unit), **Supertest** + `ws` client (contract) against real Postgres/Redis | Vitest is NestJS 12's default. |
 | Monorepo | npm workspaces: `apps/api`, `apps/web`, `packages/shared` | |
 | Quality | oxlint (api), ESLint (web), Prettier, GitHub Actions CI (format, lint, typecheck, test, build) | |

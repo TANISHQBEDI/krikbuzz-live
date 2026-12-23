@@ -40,15 +40,20 @@ npm run db:seed               # create the "demo" match
 
 npm run dev:api               # http://localhost:3001/api/health → {"status":"ok"}, ws://localhost:3001/ws?matchId=demo&since=0
 npm run dev:worker            # simulator + background jobs
-npm run dev:web               # http://localhost:3000
+npm run dev:web               # http://localhost:3000 → open the demo match (talks to the API on :3001)
 ```
+
+The web app is mobile-first: live scoreboard, ball-by-ball with AI commentary, scorecard, over predictions,
+leaderboard, fan chat and "Ask the match" (also by voice). It installs as a PWA and the scorecard opens offline.
+For a production build pointed at another API: `NEXT_PUBLIC_API_URL=https://api.example npm run build -w @krikbuzz/web`
+(leave it unset when the web app, `/api` and `/ws` share one origin).
 
 ## Quality checks
 
 ```bash
 npm run lint          # oxlint (api), eslint (web)
 npm run typecheck
-npm test              # unit tests (Vitest)
+npm test              # unit tests (Vitest: api + web)
 npm run test:e2e      # contract tests against the HTTP API
 npm run format:check
 npm run smoke -w @krikbuzz/api   # boots the BUILT api + worker, checks they serve, then runs the contract test

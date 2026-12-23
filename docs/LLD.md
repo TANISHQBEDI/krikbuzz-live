@@ -674,40 +674,70 @@ Logging: `nestjs-pino`, JSON logs with request id; never log passwords, tokens o
 
 ---
 
-## 13. Web client (Next.js)
+## 13. Web client (Next.js + shadcn/ui)
+
+Next.js 16 (App Router, Cache Components) + React 19 + Tailwind CSS 4 + **shadcn/ui** (Radix base): accessible
+primitives (tabs, toggle group, dialog, alert, table) copied into `components/ui/` so we own and restyle them.
 
 ```
-apps/web/app/
-  layout.tsx                 AuthProvider, skip link, <main>
-  page.tsx                   match list
-  login/page.tsx  signup/page.tsx
-  match/[id]/page.tsx        Live centre: tabs Live · Predict · Leaderboard · Chat · Ask
-apps/web/lib/
-  api.ts                     fetch wrapper (adds Bearer, maps error shape)
-  useMatchFeed.ts            WebSocket hook
-  feedReducer.ts             pure reducer: (state, ServerMessage) → state   (same idea as the server projection)
+apps/web/
+  app/
+    layout.tsx               fonts, AuthProvider, skip link, header, toaster, service worker registration
+    page.tsx                 match list (live score, refreshed every 10 s)
+    login/ signup/           AuthForm (?next= return path, same-site only)
+    match/[id]/page.tsx      static shell + <Suspense> → MatchCentre (client)
+    manifest.ts  icon.svg    PWA manifest and icons
+  components/
+    ui/                      shadcn components (generated, then themed)
+    match/                   match-centre, scoreboard, ball-chip, ball-feed, scorecard-view, predict-panel,
+                             leaderboard-panel, chat-panel, ask-panel, innings-summaries, ball-announcer
+  lib/
+    api.ts                   fetch wrapper: base URL, Bearer token, `{error,message}` → ApiError (+ Retry-After)
+    auth.tsx                 session in localStorage via useSyncExternalStore (all tabs stay in step)
+    feed-reducer.ts          pure reducer: (state, ServerMessage) → state          [PATTERNS C1]
+    use-match-feed.ts        REST bootstrap + WebSocket with since-cursor resume   [C2]
+    use-scorecard.ts         fact sheet per ball (≥ 1.5 s apart) + offline copy   [C4]
+    ball-format.ts           chip label/colour and screen-reader text for a ball
+    use-speech-input.ts      voice Ask (Web Speech API, bonus)
+  public/sw.js               service worker (app shell only, never /api or /ws)   [C4]
 ```
 
 **`useMatchFeed(matchId)`**
-- On mount: load `lastSeq` from `localStorage`, open `wss://…/ws?matchId=…&since=lastSeq`.
-- Every message → `dispatch`. The reducer ignores `ball` with `seq ≤ lastSeq` (client-side dedupe), appends otherwise,
-  attaches `commentary` by `ballSeq`.
-- On close/error: reconnect with exponential backoff (0.5 s → 10 s) **plus jitter** (avoids every phone reconnecting at
-  the same instant), using the latest `lastSeq`. Also reconnects on `online` and `visibilitychange`.
-- Exposes `{ status: 'connecting' | 'live' | 'reconnecting' | 'offline', score, balls, lastEvent }` for the UI.
+- Open: `GET /matches/:id`, then in parallel the last 150 balls (`/balls?since=lastSeq-150`), chat history, summaries
+  and the leaderboard. Then the socket opens with `since=<last seq held>`, so anything bowled in between is replayed.
+- Every message → `dispatch` (C1). The reducer drops balls with `seq ≤ lastSeq`, attaches `commentary` by `ballSeq`
+  (holding it if it arrives first), dedupes chat by id and starts fresh when the demo match loops.
+- On close: reconnect with exponential backoff 0.5 s → 10 s **plus 0–50 % jitter**, again with `since`. Reconnects at
+  once on `online` and `visibilitychange`. Status: `connecting | live | reconnecting | offline` (pill on the board).
+- `GET /matches/:id` is refetched only after balls that can move the predictable over (new over, over complete,
+  wicket, target reached), not after every ball.
 
-**UX states:** skeletons while loading; empty states ("No predictions yet: pick a bucket for over 4"); error banners
-with retry; a "Reconnecting…" pill; prediction buttons disabled with a reason once the over is locked.
+**Layout.** Phones: scoreboard, then a sticky, scrollable tab row (Live · Scorecard · Predict · Leaderboard · Chat ·
+Ask). From 1024 px: scoreboard and ball-by-ball on the left, the other tabs on the right, so nothing live hides
+behind a tab. Chat and Ask stay mounted when hidden, so a draft or an answer isn't lost on a tab switch.
 
-**Accessibility:** semantic landmarks; tab list with proper roles and arrow-key navigation; latest ball announced in an
-`aria-live="polite"` region (wickets: `assertive`); visible focus rings; labelled inputs; contrast ≥ 4.5:1; respects
-`prefers-reduced-motion`.
+**Look.** A cricket ground, not a dashboard: chalk page, outfield-green scoreboard, Barlow Condensed numerals (it
+reads like a ground's scoreboard), ball chips coloured by outcome (blue four, gold six, leather-red wicket, dashed
+extra). The one animation is a ball landing in the over strip; `prefers-reduced-motion` turns it off.
 
-**PWA (bonus):** Serwist precaches the app shell; the last scoreboard snapshot is kept in `localStorage` so the
-scorecard renders offline with an "Offline: last updated over 3.4" label.
+**UX states.** Skeletons while loading; empty states that say what to do ("No predictions in this match yet. Pick a
+bucket above"); error alerts with a retry; 404 → link to the demo match; prediction form closed with the reason once
+the over starts; 409/422/429 explained in words (chat shows a countdown from `Retry-After`).
+
+**Accessibility.** Landmarks and a skip link; Radix tabs and toggle group (roles, arrow keys); every new live ball
+read out in an `aria-live="polite"` region, wickets `assertive`, history not read; chat is `role="log"`; labelled
+inputs; visible focus rings; tables with captions and `scope`; text contrast ≥ 4.5:1 (gold is only used as a
+background under dark text, or on the dark board).
+
+**Bonus.** PWA: manifest + service worker; the scorecard and last score open offline from this device's saved copy,
+labelled "offline, after N overs" (C4). Voice Ask: a mic button where the browser supports speech recognition; the
+text goes through the same Ask endpoint, so the same grounding rules apply.
+
+**Config.** `NEXT_PUBLIC_API_URL` (build time). Unset in production: Caddy serves the web app, `/api` and `/ws` on one
+origin. `next dev` defaults to `http://localhost:3001`.
 
 Token storage: `localStorage` (the contract requires Bearer tokens). Trade-off: readable by XSS, so we never render
-user HTML (chat is text only) and set a strict CSP.
+user HTML (chat is text only; React escapes it).
 
 ---
 
@@ -720,4 +750,4 @@ user HTML (chat is text only) and set a strict CSP.
 | Services (Vitest + fakes) | commentary decorator chain (cache hit, over budget, LLM error, guard rejects); moderation chain order |
 | Contract (Supertest + `ws`, real Postgres + Redis) | all HLD §7 routes and codes; fan → 403 on simulate; duplicate prediction 409; locked over 409; 6th chat 429; abusive 422; WS: connect with `since`, receive missed balls in order, then live, no duplicates |
 | Load (script) | 50 / 500 `ws` clients; every client gets every seq once, in order, within 1 s |
-| Web | reducer unit tests; Playwright smoke (open match, see a ball, place a prediction) |
+| Web (Vitest) | reducer (dedupe, history + live merge, commentary before its ball, match loop, chat dedupe); ball chip labels; backoff |

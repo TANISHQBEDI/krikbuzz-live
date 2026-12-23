@@ -51,7 +51,16 @@ npm run typecheck
 npm test              # unit tests (Vitest)
 npm run test:e2e      # contract tests against the HTTP API
 npm run format:check
-npm run smoke -w @krikbuzz/api   # boots the BUILT api + worker and checks they serve
+npm run smoke -w @krikbuzz/api   # boots the BUILT api + worker, checks they serve, then runs the contract test
+```
+
+Black-box contract test: the spec's required contract and core rules over HTTP + WebSocket only (auth, balls replay,
+scoreboard recount, WS reconnect, predictions locking, chat limit + moderation, Ask, admin-only simulate), against
+local or deployed servers:
+
+```bash
+npm run contract                                        # http://localhost:3001
+npm run contract -- --url https://krikbuzz.example.com  # the live link
 ```
 
 WebSocket load test (what the graders run: N fans, every ball, in order, < 1 s), against local or deployed servers:

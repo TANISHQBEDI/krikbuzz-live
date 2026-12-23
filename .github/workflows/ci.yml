@@ -38,6 +38,8 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: ci-secret-ci-secret-ci-secret-ci-secret-1234
       LLM_PROVIDER: fake
+      ADMIN_EMAIL: admin@ci.local
+      ADMIN_PASSWORD: ci-admin-password-1
 
     steps:
       - uses: actions/checkout@v4

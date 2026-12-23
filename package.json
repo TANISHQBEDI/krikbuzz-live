@@ -24,7 +24,8 @@
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "npm run test:e2e -w @krikbuzz/api",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "contract": "npm run contract -w @krikbuzz/api --"
   },
   "devDependencies": {
     "prettier": "^3.4.2"

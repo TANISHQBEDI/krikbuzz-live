@@ -510,7 +510,9 @@ export function checkGrounded(text: string, { facts, alsoAllowed = [], roster }:
 The same guard checks commentary and innings summaries. Commentary also checks *events* both ways: no "SIX!" on a four
 or "catch" on a six, and a six, four or wicket that happened must be called. (Added after a live free model wrote
 "…Gallagher took a sharp catch…" on a ball Gallagher hit for six: every number and name in it was real, so only an
-event check could catch it. That exact line is now a test.) Cached lines are re-checked on every hit, so tightening the
+event check could catch it. That exact line is now a test.) Denials are not claims: "no wicket falling", "without a
+catch" and "no boundary" are removed before the event check (seen live from Groq's Qwen on a dot ball, now tests).
+Cached lines are re-checked on every hit, so tightening the
 guard retires lines cached under the old one.
 
 **In the code:** `domain/grounding.ts`, `domain/facts/fact-sheet.ts`, `domain/commentary/commentary-guard.ts`,

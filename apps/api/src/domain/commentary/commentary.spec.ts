@@ -53,7 +53,17 @@ describe('checkCommentary (LLM output guard)', () => {
     );
   });
 
+  // real output seen live on a dot ball (Groq): a denial is not a claim
   it.each([
+    ['no wicket', 'Hartley to Kulkarni ends the over with no runs scored and no wicket falling.'],
+    ['no boundary', 'Kulkarni defends, no boundary this time.'],
+    ['without a catch', 'Kulkarni edges it and it drops short of slip without a catch.'],
+  ])('accepts a dot ball line that says %s', (_label, text) => {
+    expect(checkCommentary(text, base, roster).ok).toBe(true);
+  });
+
+  it.each([
+    ['a wicket also denied', 'No wicket for Hartley yet, but Kulkarni is caught at slip!', base],
     ['an invented number', 'Kulkarni moves to 47 with a FOUR!', four],
     ['an invented player (a fielder not in the facts)', 'FOUR! Whitmore misfields at cover.', four],
     ['a six that was a four', 'SIX! Kulkarni sends it into the stands', four],

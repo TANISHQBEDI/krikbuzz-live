@@ -599,6 +599,8 @@ const sheet = new FactSheetBuilder(match, ballsOfCurrentLoop).all().build();
 
 Cricket rules encoded: wides aren't balls faced (no-balls are); byes/leg byes aren't charged to the bowler; run outs
 aren't the bowler's wicket. `MatchFactsService.current()` caches the sheet per instance until `last_seq` changes.
+The same sheet is served as `GET /api/matches/:id/scorecard` (types in `packages/shared/src/scorecard.ts`), so the web
+scorecard and the AI always show the same numbers.
 
 `POST /api/matches/:id/ask` uses `@OptionalAuth()`: no token → anonymous; a token that is present but invalid → 401.
 `AskService.ask({ userId?, ip }, matchId, question)`:

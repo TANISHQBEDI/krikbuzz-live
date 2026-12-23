@@ -221,6 +221,7 @@ the exact scoreboard after that ball: clients never compute cricket rules themse
 | `GET /api/matches/:id/predictions/me` * | fan/admin | `{ predictions, totalPoints, rank }` | 401, 404 |
 | `POST /api/matches/:id/chat` `{text}` | fan/admin | `201` message | 401, 422 `blocked_by_moderation`, 429 + `Retry-After` |
 | `GET /api/matches/:id/chat?before=&limit=` * | – | `{ messages: [...] }` newest first | 404 |
+| `GET /api/matches/:id/scorecard` | public | `200` the fact sheet: score, batting and bowling cards, extras, fall of wickets, over-by-over, leaders, chase, result (the same data Ask answers from) | 404 |
 | `POST /api/matches/:id/ask` `{question}` | anyone (token optional) | `200 { "answer": "...", refused, asOf, source }` (refusals are also 200) | 400, 401 (invalid token), 404, 429, 503 `ai_unavailable` |
 | `GET /api/matches/:id/summaries` * | – | `{ summaries: [{ innings, summary, highlights[3] }] }` (G2) | 404 |
 | `POST /api/matches/:id/simulate` `{action?}` | **admin** | `202` | 401, 403 for fans |

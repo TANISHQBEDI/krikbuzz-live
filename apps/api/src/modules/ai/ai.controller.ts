@@ -1,17 +1,29 @@
 import { Body, Controller, Get, HttpCode, Ip, NotFoundException, Param, Post } from '@nestjs/common';
-import type { AskResponse, SummariesResponse } from '@krikbuzz/shared';
+import type { AskResponse, FactSheet, SummariesResponse } from '@krikbuzz/shared';
 import { PrismaService } from '../../infra/prisma/prisma.service.js';
 import { CurrentUser, OptionalAuth } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { type AskDto, AskSchema } from './ask/ask.schemas.js';
 import { AskService } from './ask/ask.service.js';
+import { MatchFactsService } from './facts/match-facts.service.js';
 
 @Controller('matches/:id')
 export class AiController {
   constructor(
     private readonly askService: AskService,
+    private readonly facts: MatchFactsService,
     private readonly prisma: PrismaService,
   ) {}
+
+  /**
+   * Full scorecard of the current loop: score, batting and bowling cards, extras, fall of wickets, over-by-over,
+   * leaders, chase and result. Public. It is the same fact sheet Ask answers from (cached per instance until the next
+   * ball), so the scorecard and the AI can never disagree.
+   */
+  @Get('scorecard')
+  scorecard(@Param('id') matchId: string): Promise<FactSheet> {
+    return this.facts.current(matchId);
+  }
 
   /**
    * 200 { answer, refused, asOf, source } (refusals are 200 too) — 400, 401 (bad token), 404, 429 + Retry-After,

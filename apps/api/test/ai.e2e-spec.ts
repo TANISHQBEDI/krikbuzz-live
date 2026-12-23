@@ -276,6 +276,27 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
     });
   });
 
+  describe('GET /api/matches/:id/scorecard', () => {
+    it('public; cards add up to the live score, correct to the ball; 404 for an unknown match', async () => {
+      const m = await newMatch();
+      await m.bowlInnings();
+      const rows = await m.bowl(7);
+      const res = await request(app.getHttpServer()).get(`/api/matches/${m.id}/scorecard`).expect(200);
+      const card = res.body as FactSheet;
+      expect(card.asOf).toMatchObject({ seq: rows.at(-1)!.seq, innings: 2 });
+      expect(card.innings).toHaveLength(2);
+      const live = rows.at(-1)!.scoreAfter as { runs: number; wickets: number; overs: string };
+      const inn2 = card.innings[1]!;
+      expect(inn2.score).toMatchObject({ runs: live.runs, wickets: live.wickets, overs: live.overs });
+      for (const inn of card.innings) {
+        const bat = inn.batting!.reduce((sum, l) => sum + l.runs, 0);
+        expect(bat + inn.extras!.total).toBe(inn.score!.runs);
+      }
+      expect(inn2.chase!.target).toBe(card.innings[0]!.score!.runs + 1);
+      await request(app.getHttpServer()).get('/api/matches/nope/scorecard').expect(404);
+    });
+  });
+
   describe('innings summary (G2)', () => {
     const summaries = (reply: (req: LlmRequest) => string) =>
       new InningsSummaryService(

@@ -20,7 +20,8 @@ describe('Health (contract)', () => {
 
   it('GET /api/health/ready → db and redis ok', async () => {
     const res = await request(app.getHttpServer()).get('/api/health/ready').expect(200);
-    expect(res.body).toEqual({ status: 'ok', db: 'ok', redis: 'ok' });
+    expect(res.body).toMatchObject({ status: 'ok', db: 'ok', redis: 'ok' });
+    expect(res.body.memoryMb.process).toBeGreaterThan(0);
   });
 
   it('unknown route → 404 in the standard error shape', async () => {

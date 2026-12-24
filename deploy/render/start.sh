@@ -12,14 +12,30 @@ export PATH="/app/node_modules/.bin:$PATH" # prisma, and tsx for the seed
 prisma migrate deploy
 prisma db seed
 
-# Heap caps keep the five processes inside the free instance's 512 MB (measured: ~80 MB each when idle).
-HEAP="--max-old-space-size=${NODE_HEAP_MB:-96}"
+# Memory: the free instance has 512 MB for everything. Each Node process gets a capped heap, a small young
+# generation, and glibc is kept from growing one malloc arena per thread (a big source of RSS in containers).
+export MALLOC_ARENA_MAX=2
+# Heap caps (MB) total 280; with ~40 MB of runtime per Node process and Caddy that stays near 450 MB at most.
+node_flags() { echo "--max-old-space-size=$1 --max-semi-space-size=2"; }
 pids=()
-PORT=3101 node "$HEAP" dist/main.js & pids+=($!)
-PORT=3102 node "$HEAP" dist/main.js & pids+=($!)
-node "$HEAP" dist/worker.js & pids+=($!)
-(cd /app/web/apps/web && PORT=3000 HOSTNAME=127.0.0.1 exec node "$HEAP" server.js) & pids+=($!)
+names=(api1+worker api2 web caddy)
+# The Worker (simulator + AI jobs) runs inside API instance 1 (EMBED_WORKER): one Node runtime fewer.
+PORT=3101 EMBED_WORKER=true node $(node_flags 112) dist/main.js & pids+=($!)
+PORT=3102 node $(node_flags 72) dist/main.js & pids+=($!)
+(cd /app/web/apps/web && PORT=3000 HOSTNAME=127.0.0.1 exec node $(node_flags 96) server.js) & pids+=($!)
 caddy run --config /app/deploy/render/Caddyfile --adapter caddyfile & pids+=($!)
+
+# One log line a minute with each process's resident memory, to see real usage in Render's logs.
+(
+  while sleep 60; do
+    line="mem MB:"
+    for i in "${!pids[@]}"; do
+      rss=$(awk '/VmRSS/ {print int($2/1024)}' "/proc/${pids[$i]}/status" 2>/dev/null)
+      line="$line ${names[$i]}=${rss:-?}"
+    done
+    echo "$line cgroup=$(( $(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0) / 1048576 ))"
+  done
+) &
 
 # Render sends SIGTERM on deploy/restart: pass it on so the API and Worker shut down cleanly.
 trap 'kill -TERM "${pids[@]}" 2>/dev/null; wait' TERM INT

@@ -16,3 +16,8 @@ Logger.log(
   `API listening on http://localhost:${port}/api (WebSocket: ws://localhost:${port}/ws)`,
   'Bootstrap',
 );
+
+// Small single-host deploys (Render free tier, 512 MB): run the Worker inside this API process instead of its own,
+// saving one Node runtime (~60 MB). It is still a separate Nest context, so the code paths are the same as x1 Worker.
+// Set on exactly one API instance.
+if (process.env.EMBED_WORKER === 'true') await import('./worker.js');

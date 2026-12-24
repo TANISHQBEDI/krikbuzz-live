@@ -1,4 +1,4 @@
-# Render Blueprint: New > Blueprint > pick this repo. Creates the app, Postgres and Redis (Key Value) on free plans.
+# Render Blueprint: New > Blueprint > pick this repo. Creates the app and Redis (Key Value) on free plans; Postgres is Supabase (HLD decision 18).
 # Values marked sync: false are asked for once in the dashboard and never stored in git.
 services:
   - type: web
@@ -60,11 +60,3 @@ services:
     region: singapore
     maxmemoryPolicy: noeviction
     ipAllowList: [] # reachable only from our own Render services
-
-# Old Render database: no longer used by the app (data moved to Supabase). Remove once the switch is verified.
-databases:
-  - name: krikbuzz-db
-    plan: free
-    region: singapore
-    databaseName: krikbuzz
-    user: krikbuzz

@@ -234,14 +234,19 @@ async function main(): Promise<void> {
   await sleep(500);
   r = await call('POST', `/matches/${MATCH}/chat`, { text: 'you bastard' }, chatter);
   check(r.status === 422, 'abusive chat → 422', `status ${r.status}`);
-  const codes: number[] = [];
-  for (let i = 1; i <= 6; i++)
-    codes.push(
-      (await call('POST', `/matches/${MATCH}/chat`, { text: `contract check ${stamp} #${i}` }, chatter))
-        .status,
-    );
+  // All 6 at once: sent one by one, slow moderation (an LLM call each) can stretch them past the 10 s window, and
+  // then the 6th is rightly allowed. Concurrent sends also prove slots are taken atomically (no overshoot).
+  const codes = (
+    await Promise.all(
+      [1, 2, 3, 4, 5, 6].map(
+        async (i) =>
+          (await call('POST', `/matches/${MATCH}/chat`, { text: `contract check ${stamp} #${i}` }, chatter))
+            .status,
+      ),
+    )
+  ).sort((a, b) => a - b);
   check(
-    codes.slice(0, 5).every((c) => c === 201) && codes[5] === 429,
+    codes.filter((c) => c === 201).length === 5 && codes.filter((c) => c === 429).length === 1,
     'chat: 5 messages per 10 s, the 6th → 429',
     codes.join(','),
   );

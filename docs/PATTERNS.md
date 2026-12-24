@@ -705,6 +705,11 @@ Worker boot; `COMMENTARY_WARMUP`, `COMMENTARY_WARMUP_GAP_MS`). Tests: `commentar
 innings, paced; idempotent second boot makes no call; guard-rejected lines get a second pass; a 429 waits and retries;
 still 429 after 3 tries = quota spent → the run stops and the next boot resumes).
 
+Innings summaries (G2) reuse the same table lazily: the first time a scripted innings ends, its checked AI summary is
+stored under `summary:<sha256 of the innings facts without asOf>`, and every later loop reads it instead of calling
+the model (`InningsSummaryService.fromCache`, test: `summaryKey` in `fallback-summary.spec.ts`). Without it, a 5-over
+demo ends an innings every ~75 s and would spend a 100-requests/day free tier in about two hours.
+
 **Trade-off.** The same delivery always gets the same line, so a fan watching for hours sees lines repeat (the whole
 demo repeats every ~24 minutes anyway). A ball the warm-up hasn't reached yet, or one created by admin `simulate`,
 uses the live path: budgeted per-ball LLM call, else template. The warm-up costs ~20 calls, a fifth of Groq's free

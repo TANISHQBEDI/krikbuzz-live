@@ -3,7 +3,7 @@ import { checkGrounded } from '../../../domain/grounding.js';
 import { MatchEngine } from '../../../domain/simulator/match-engine.js';
 import { DEMO_TEAMS } from '../../../domain/simulator/squads.js';
 import { ROSTER } from '../roster.js';
-import { fallbackSummary } from './innings-summary.service.js';
+import { fallbackSummary, summaryKey } from './innings-summary.service.js';
 
 describe('fallbackSummary', () => {
   for (const cycle of [1, 2, 3]) {
@@ -36,4 +36,23 @@ describe('fallbackSummary', () => {
       }
     });
   }
+});
+
+describe('summaryKey', () => {
+  const sheet = (seq: number) =>
+    ({
+      match: { teams: ['India', 'Australia'], oversPerInnings: 5, playersPerSide: 11 },
+      asOf: { seq, innings: 1, overs: '5.0' },
+      innings: [],
+    }) as unknown as Parameters<typeof summaryKey>[0];
+
+  it('is the same for the same innings on a later loop (only asOf differs)', () => {
+    expect(summaryKey(sheet(30))).toBe(summaryKey(sheet(5030)));
+  });
+
+  it('differs when the facts differ, and never collides with commentary keys', () => {
+    const other = { ...sheet(30), match: { ...sheet(30).match, oversPerInnings: 6 } };
+    expect(summaryKey(other)).not.toBe(summaryKey(sheet(30)));
+    expect(summaryKey(sheet(30))).toMatch(/^summary:[0-9a-f]{64}$/);
+  });
 });

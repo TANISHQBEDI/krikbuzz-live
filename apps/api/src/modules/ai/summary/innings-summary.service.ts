@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { z } from 'zod';
@@ -73,7 +74,7 @@ export class InningsSummaryService implements OnApplicationBootstrap {
     if (exists) return null;
 
     const sheet = await this.facts.innings(matchId, cycle, innings);
-    const draft = (await this.fromLlm(sheet)) ?? fallbackSummary(sheet);
+    const draft = (await this.fromCache(sheet)) ?? (await this.fromLlm(sheet)) ?? fallbackSummary(sheet);
     try {
       await this.prisma.inningsSummary.create({
         data: { matchId, cycle, innings, summary: draft.summary, highlights: draft.highlights },
@@ -89,6 +90,19 @@ export class InningsSummaryService implements OnApplicationBootstrap {
       highlights: draft.highlights,
     });
     return draft;
+  }
+
+  /**
+   * The demo loops through a few scripted matches, so the same innings comes round again and again. Its AI summary is
+   * written once and reused (same table as commentary, PATTERNS A16): free LLM tiers allow ~100 requests a day.
+   */
+  private async fromCache(sheet: FactSheet): Promise<InningsSummaryDraft | null> {
+    const hit = await this.prisma.commentaryCache.findUnique({ where: { key: summaryKey(sheet) } });
+    if (!hit) return null;
+    const parsed = Reply.safeParse(parseJsonObject(hit.text));
+    if (!parsed.success) return null;
+    const [a, b, c] = parsed.data.highlights;
+    return { summary: parsed.data.summary, highlights: [a!, b!, c!], source: 'llm' };
   }
 
   private async fromLlm(sheet: FactSheet): Promise<InningsSummaryDraft | null> {
@@ -116,6 +130,11 @@ export class InningsSummaryService implements OnApplicationBootstrap {
         }
       }
       const [a, b, c] = parsed.data.highlights;
+      await this.prisma.commentaryCache
+        .create({ data: { key: summaryKey(sheet), text: JSON.stringify(parsed.data) } })
+        .catch((e: unknown) => {
+          if (!isUniqueViolation(e)) throw e;
+        });
       return { summary: parsed.data.summary, highlights: [a!, b!, c!], source: 'llm' };
     } catch (e) {
       this.log.warn(`AI summary unavailable: ${(e as Error).message}`);
@@ -159,4 +178,11 @@ export function fallbackSummary(sheet: FactSheet): InningsSummaryDraft {
 function ordinal(n: number): string {
   const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
   return `${n}${suffix}`;
+}
+
+/** Cache key of an innings summary: its facts without `asOf`, which differs every time the script loops. */
+export function summaryKey(sheet: FactSheet): string {
+  return `summary:${createHash('sha256')
+    .update(JSON.stringify({ ...sheet, asOf: null }))
+    .digest('hex')}`;
 }

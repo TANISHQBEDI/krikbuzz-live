@@ -64,6 +64,8 @@ const EnvSchema = z.object({
   // Pause between warm-up calls: keeps a ~4K-token batch under free-tier tokens-per-minute limits (Groq: 8K/min).
   COMMENTARY_WARMUP_GAP_MS: z.coerce.number().int().min(0).default(60_000),
   ASK_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(5),
+  // How long a chat message may wait for the LLM moderator before it is let through (blocklist already passed)
+  LLM_MODERATION_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(1500),
 
   WS_REPLAY_LIMIT: z.coerce.number().int().min(100).max(100_000).default(5000),
   WS_MAX_BUFFERED_BYTES: z.coerce
@@ -113,6 +115,7 @@ export abstract class AppConfig {
     commentaryWarmup: boolean;
     commentaryWarmupGapMs: number;
     askLimitPerMin: number;
+    moderationTimeoutMs: number;
   };
   declare readonly ws: { replayLimit: number; maxBufferedBytes: number; recentBalls: number };
   declare readonly chat: { limit: number; windowMs: number };
@@ -167,6 +170,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       commentaryWarmup: e.COMMENTARY_WARMUP,
       commentaryWarmupGapMs: e.COMMENTARY_WARMUP_GAP_MS,
       askLimitPerMin: e.ASK_LIMIT_PER_MIN,
+      moderationTimeoutMs: e.LLM_MODERATION_TIMEOUT_MS,
       jsonMode: e.LLM_JSON_MODE,
       extraBody: e.LLM_EXTRA_BODY,
     },

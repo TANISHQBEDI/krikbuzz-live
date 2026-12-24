@@ -230,7 +230,7 @@ async function main(): Promise<void> {
       name: 'Contract Bot',
     })
   ).body.token as string;
-  const live = listen(`matchId=${MATCH}`, 4000);
+  const live = listen(`matchId=${MATCH}`, 12_000);
   await sleep(500);
   r = await call('POST', `/matches/${MATCH}/chat`, { text: 'you bastard' }, chatter);
   check(r.status === 422, 'abusive chat → 422', `status ${r.status}`);

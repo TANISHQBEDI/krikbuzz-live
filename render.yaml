@@ -31,17 +31,21 @@ services:
         value: '2'
       - key: OVERS_PER_INNINGS
         value: '5'
-      # AI: any OpenAI-compatible provider (HLD decision 16). Only the key is secret.
+      # AI: any OpenAI-compatible provider (HLD decision 17: Gemini). Only the key is secret.
       - key: LLM_PROVIDER
         value: openai-compatible
       - key: LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: LLM_MODEL_FAST
-        value: qwen/qwen3.8-27b
+        value: gemini-3.5-flash-lite
       - key: LLM_EXTRA_BODY
-        value: '{"reasoning_effort":"none"}'
+        value: '{"reasoning_effort":"minimal"}'
       - key: LLM_API_KEY
         sync: false
+      - key: LLM_COMMENTARY_PER_DAY
+        value: '40'
+      - key: LLM_MODERATION_TIMEOUT_MS
+        value: '3000'
       - key: COMMENTARY_WARMUP
         value: 'true'
 

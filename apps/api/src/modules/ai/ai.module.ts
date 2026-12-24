@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AppConfig } from '../../config/app-config.js';
 import { LLM_CLIENT, type LlmClient } from '../../infra/llm/llm-client.js';
 import { SlidingWindowLimiter } from '../../infra/rate-limit/sliding-window.limiter.js';
 import { AuthModule } from '../auth/auth.module.js';
@@ -20,9 +21,12 @@ import { ModerationPipeline } from './moderation/moderation.pipeline.js';
     {
       // The chain order lives here, in one place: cheap blocklist first, then the LLM.
       provide: ModerationPipeline,
-      inject: [LLM_CLIENT],
-      useFactory: (llm: LlmClient) =>
-        new ModerationPipeline([new BlocklistModerator(), new LlmModerator(llm)]),
+      inject: [LLM_CLIENT, AppConfig],
+      useFactory: (llm: LlmClient, config: AppConfig) =>
+        new ModerationPipeline([
+          new BlocklistModerator(),
+          new LlmModerator(llm, config.llm.moderationTimeoutMs),
+        ]),
     },
   ],
   exports: [ModerationPipeline],

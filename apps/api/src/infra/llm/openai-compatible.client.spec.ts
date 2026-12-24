@@ -45,6 +45,7 @@ describe('OpenAiCompatibleLlmClient', () => {
       commentaryWarmup: false,
       commentaryWarmupGapMs: 0,
       askLimitPerMin: 5,
+      moderationTimeoutMs: 1500,
       ...over,
     });
   const req: LlmRequest = {

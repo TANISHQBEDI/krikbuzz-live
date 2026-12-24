@@ -21,7 +21,10 @@ export class LlmModerator implements Moderator {
   readonly name = 'llm';
   private readonly log = new Logger(LlmModerator.name);
 
-  constructor(private readonly llm: LlmClient) {}
+  constructor(
+    private readonly llm: LlmClient,
+    private readonly timeoutMs = 1_500,
+  ) {}
 
   async check(text: string): Promise<Verdict | null> {
     try {
@@ -33,7 +36,7 @@ export class LlmModerator implements Moderator {
         maxTokens: 30,
         temperature: 0,
         json: true,
-        timeoutMs: 1_500,
+        timeoutMs: this.timeoutMs,
       });
       const parsed = Reply.safeParse(parseJsonObject(raw));
       if (!parsed.success) return null;

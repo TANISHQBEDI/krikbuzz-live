@@ -337,6 +337,8 @@ describe('AI: Ask the match, commentary, innings summaries (contract)', () => {
     it('an AI summary with an invented number is replaced by the deterministic one', async () => {
       const m = await newMatch();
       await m.bowlInnings();
+      // The same scripted innings may already have a cached AI summary from the test above: force the LLM path.
+      await prisma.commentaryCache.deleteMany({ where: { key: { startsWith: 'summary:' } } });
       const svc = summaries(() =>
         JSON.stringify({ summary: 'India smashed 999 runs today.', highlights: ['One.', 'Two.', 'Three.'] }),
       );

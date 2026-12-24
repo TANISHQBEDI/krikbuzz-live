@@ -9,7 +9,12 @@ const base = {
 describe('loadConfig', () => {
   it('applies defaults', () => {
     const c = loadConfig(base);
-    expect(c.sim).toEqual({ oversPerInnings: 5, ballIntervalMs: 2500, scriptCount: 5 });
+    expect(c.sim).toEqual({
+      oversPerInnings: 5,
+      ballIntervalMs: 2500,
+      scriptCount: 5,
+      ballRetentionLoops: 0,
+    });
     expect(c.chat).toEqual({ limit: 5, windowMs: 10_000 });
     expect(c.llm.provider).toBe('fake');
     expect(c.admin).toBeNull();

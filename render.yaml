@@ -31,6 +31,9 @@ services:
         value: '2'
       - key: OVERS_PER_INNINGS
         value: '5'
+      # Keep balls of the last 12 loops (~1 hour); the demo would otherwise add ~16 MB a day
+      - key: BALL_RETENTION_LOOPS
+        value: '12'
       # AI: any OpenAI-compatible provider (HLD decision 17: Gemini). Only the key is secret.
       - key: LLM_PROVIDER
         value: openai-compatible

@@ -23,6 +23,8 @@ const EnvSchema = z.object({
   OVERS_PER_INNINGS: z.coerce.number().int().min(1).max(50).default(5),
   BALL_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2500),
   SIM_SCRIPT_COUNT: z.coerce.number().int().min(1).max(100).default(5),
+  // Delete balls of loops older than this many (0 = keep everything). Keeps a 24/7 demo inside a small free database.
+  BALL_RETENTION_LOOPS: z.coerce.number().int().min(0).default(0),
 
   // Any provider with an OpenAI-compatible chat completions API: Groq, OpenRouter, Gemini, OpenAI, Mistral, Together,
   // a local Ollama... `fake` = canned answers (tests, no key).
@@ -95,7 +97,12 @@ export abstract class AppConfig {
   declare readonly redisUrl: string;
   declare readonly jwt: { secret: string; ttl: string };
   declare readonly admin: { email: string; password: string; name: string } | null;
-  declare readonly sim: { oversPerInnings: number; ballIntervalMs: number; scriptCount: number };
+  declare readonly sim: {
+    oversPerInnings: number;
+    ballIntervalMs: number;
+    scriptCount: number;
+    ballRetentionLoops: number;
+  };
   declare readonly llm: {
     provider: 'openai-compatible' | 'fake';
     baseUrl?: string;
@@ -157,6 +164,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       oversPerInnings: e.OVERS_PER_INNINGS,
       ballIntervalMs: e.BALL_INTERVAL_MS,
       scriptCount: e.SIM_SCRIPT_COUNT,
+      ballRetentionLoops: e.BALL_RETENTION_LOOPS,
     },
     llm: {
       provider: e.LLM_PROVIDER,

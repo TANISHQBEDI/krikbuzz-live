@@ -1,0 +1,60 @@
+# Render Blueprint: New > Blueprint > pick this repo. Creates the app, Postgres and Redis (Key Value) on free plans.
+# Values marked sync: false are asked for once in the dashboard and never stored in git.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: krikbuzz-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: krikbuzz-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Render's proxy + Caddy in front of the API
+      - key: TRUST_PROXY
+        value: '2'
+      - key: OVERS_PER_INNINGS
+        value: '5'
+      # AI: any OpenAI-compatible provider (HLD decision 16). Only the key is secret.
+      - key: LLM_PROVIDER
+        value: openai-compatible
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL_FAST
+        value: qwen/qwen3.8-27b
+      - key: LLM_EXTRA_BODY
+        value: '{"reasoning_effort":"none"}'
+      - key: LLM_API_KEY
+        sync: false
+      - key: COMMENTARY_WARMUP
+        value: 'true'
+
+  - type: keyvalue
+    name: krikbuzz-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # reachable only from our own Render services
+
+databases:
+  - name: krikbuzz-db
+    plan: free
+    region: singapore
+    databaseName: krikbuzz
+    user: krikbuzz

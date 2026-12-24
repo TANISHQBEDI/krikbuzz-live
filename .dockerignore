@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+apps/api/src/generated
+.git
+.github
+.env
+.env.*
+!.env.example
+task.txt
+.playwright-mcp
+**/.DS_Store
+docs

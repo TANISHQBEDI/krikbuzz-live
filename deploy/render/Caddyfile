@@ -1,0 +1,27 @@
+# Render terminates HTTPS; Caddy is the in-container load balancer on Render's $PORT.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# Render's own proxy connects from a private address: keep the X-Forwarded-For it sets,
+		# so the API (TRUST_PROXY) can find the fan's IP for per-IP limits.
+		trusted_proxies static private_ranges
+	}
+}
+
+:{$PORT:10000} {
+	# REST and WebSocket go to the two API instances; Redis pub/sub keeps their fans in step (G1).
+	@api path /api /api/* /ws /ws/*
+	handle @api {
+		reverse_proxy 127.0.0.1:3101 127.0.0.1:3102 {
+			lb_policy round_robin
+			health_uri /api/health
+			health_interval 10s
+			fail_duration 10s
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

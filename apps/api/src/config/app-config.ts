@@ -12,6 +12,8 @@ const EnvSchema = z.object({
   WEB_ORIGIN: z.string().default('http://localhost:3000'),
 
   DATABASE_URL: z.string().min(1),
+  // Connections per process. Hosted poolers cap clients (Supabase free session pooler: ~15), so deploys lower it.
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   REDIS_URL: z.string().min(1),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
@@ -94,6 +96,7 @@ export abstract class AppConfig {
   declare readonly webOrigins: string[];
   declare readonly trustProxy: number;
   declare readonly databaseUrl: string;
+  declare readonly databasePoolMax: number;
   declare readonly redisUrl: string;
   declare readonly jwt: { secret: string; ttl: string };
   declare readonly admin: { email: string; password: string; name: string } | null;
@@ -154,6 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webOrigins: e.WEB_ORIGIN.split(',').map((o) => o.trim()),
     trustProxy: e.TRUST_PROXY,
     databaseUrl: e.DATABASE_URL,
+    databasePoolMax: e.DATABASE_POOL_MAX,
     redisUrl: e.REDIS_URL,
     jwt: { secret: e.JWT_SECRET, ttl: e.JWT_TTL },
     admin:

@@ -3,8 +3,26 @@
 A real-time cricket match centre: a live ball-by-ball scoreboard, over predictions with a leaderboard, moderated fan
 chat, AI commentary and "Ask the match". The demo match `demo` is always live, driven by a built-in ball simulator.
 
-> Status: **project skeleton**. Health endpoint, config, database schema and CI are in place; features land module
-> by module (see [Roadmap](#roadmap)).
+**Live:** https://krikbuzz-live-h3mn.onrender.com (open the demo match; the API is at `/api`, the WebSocket at `/ws`).
+The first visit after a quiet spell can take ~1 minute while the free host wakes up.
+
+All of M1–M7 are built, plus G1 (2 WebSocket hubs over Redis pub/sub), G2 (AI innings summary) and two bonuses
+(the scorecard works offline as a PWA, and voice "Ask the match").
+
+## Measured on the live link
+
+- Contract test (`npm run contract -- --url …`): 31/31 checks pass, including reconnect replay, prediction locking,
+  chat 429/422 and Ask refusals.
+- WebSocket load test: 50 fans, every ball to every fan, in order, no gaps: p95 335 ms (limit 1 s). 250 fans also
+  passed on the free instance.
+
+## How it answers the three walkthrough questions
+
+| Question                                      | Short answer                                                                                                                                                                                                                                                                                                                         | Where                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| How does a reconnecting fan get missed balls? | Every ball gets a gap-free `seq` in the same DB transaction that stores it, and is stored before it's published. The client reconnects with `?since=<last seq>`; the hub registers the socket first, then replays from a 500-ball memory buffer (or Postgres), then live; one queue per socket drops duplicates and back-fills gaps. | [HLD §8.2](docs/HLD.md), `apps/api/src/modules/realtime/fan-connection.ts` |
+| How do you stop the AI inventing stats?       | Common questions are answered by code. Otherwise SQL builds a fact sheet, the model only phrases it, and code rejects any answer with a number or player not in the facts (refusal instead). Same guard on commentary and summaries.                                                                                                 | [HLD §8.5](docs/HLD.md), `apps/api/src/domain/grounding.ts`                |
+| What breaks first at 100,000 fans?            | Reconnect storms (handled by the memory buffer + jittered backoff), then hub CPU (add stateless API processes), chat fan-out, the prediction spike, LLM quota.                                                                                                                                                                       | [HLD §13](docs/HLD.md)                                                     |
 
 ## Design docs
 
@@ -18,7 +36,7 @@ chat, AI commentary and "Ask the match". The demo match `demo` is always live, d
 
 TypeScript everywhere · **NestJS 12** API + Worker · **`ws`** WebSockets · **PostgreSQL 16 + Prisma 7** ·
 **Redis 7** (pub/sub, rate limits) · **Next.js 16** + Tailwind · **any OpenAI-compatible LLM** (Groq, OpenRouter, Gemini, Ollama…) · **Vitest** + Supertest ·
-Docker Compose + Caddy on Oracle Cloud.
+Deployed as one Docker container on Render (Caddy + 2 API processes + Worker + Next.js), Postgres on Supabase, Redis on Render Key Value.
 
 ```
 apps/api        NestJS: src/main.ts (API, run x2) and src/worker.ts (Worker, run x1)
@@ -102,5 +120,5 @@ All settings are environment variables, validated at startup (see `.env.example`
 - [x] Predictions + leaderboard (M4)
 - [x] Chat + rate limit + moderation (M5)
 - [x] AI commentary, Ask the match, innings summary (M6, G2)
-- [ ] Web UI (M7) + PWA
-- [ ] Deployment (Oracle Cloud) + load test
+- [x] Web UI (M7) + PWA
+- [x] Deployment (Render + Supabase, see `render.yaml` and HLD decisions 17–18) + live load test
